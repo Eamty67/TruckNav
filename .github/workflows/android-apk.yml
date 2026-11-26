@@ -29,14 +29,10 @@ jobs:
           distribution: temurin
           java-version: '17'
 
-      - name:             - name: Setup Android SDK
+      - name: Setup Android SDK
         uses: android-actions/setup-android@v3
         with:
           accept-android-sdk-licenses: true
-        uses:
-        with:
-          accept-android-sdk-licenses: true
-        uses: 
 
       - name: Install dependencies
         run: npm ci
