@@ -1,5 +1,5 @@
 import React, {useEffect, useMemo, useState} from 'react';
-import {View, Text, TouchableOpacity, ScrollView, StyleSheet, Alert} from 'react-native';
+import {View, Text, TouchableOpacity, ScrollView, StyleSheet, Alert, NativeModules} from 'react-native';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 
 type Activity = 'driving' | 'break' | 'rest' | 'work' | 'stop';
@@ -42,6 +42,8 @@ export default function DrivingTimes({onBack, gpsSpeedKmh, gpsTimestamp}: {onBac
   const [saved, setSaved] = useState<SavedState>(EMPTY_STATE);
   const [loaded, setLoaded] = useState(false);
   const [now, setNow] = useState(Date.now());
+  const [dddMessage, setDddMessage] = useState('Niciun fișier de card importat.');
+  const [dddBusy, setDddBusy] = useState(false);
   const [autoGps, setAutoGps] = useState(true);
   const [gpsMessage, setGpsMessage] = useState('Aștept date GPS...');
   const stationarySince = React.useRef<number | null>(null);
@@ -164,6 +166,22 @@ export default function DrivingTimes({onBack, gpsSpeedKmh, gpsTimestamp}: {onBac
     }
   }
 
+  async function importDdd() {
+    if (!NativeModules.DrivingTracking?.importDdd) {
+      Alert.alert('Import indisponibil', 'Funcția va fi disponibilă după instalarea noii versiuni TruckNav.');
+      return;
+    }
+    setDddBusy(true);
+    try {
+      const result = await NativeModules.DrivingTracking.importDdd();
+      const sizeKb = Math.max(1, Math.round(result.sizeBytes / 1024));
+      setDddMessage(`${result.fileName} · ${sizeKb} KB · salvat local`);
+      Alert.alert('Fișier importat', 'Fișierul .DDD a fost copiat în memoria privată TruckNav. Analiza detaliată a datelor tahografului va fi adăugată separat.');
+    } catch (error: any) {
+      if (error?.code !== 'DDD_CANCELLED') Alert.alert('Import eșuat', error?.message || 'Fișierul .DDD nu a putut fi importat.');
+    } finally { setDddBusy(false); }
+  }
+
   function resetData() {
     Alert.alert('Șterge evidența?', 'Această acțiune șterge timpii salvați pe acest telefon.', [
       {text: 'Renunță', style: 'cancel'},
@@ -228,6 +246,12 @@ export default function DrivingTimes({onBack, gpsSpeedKmh, gpsTimestamp}: {onBac
         <Text style={styles.hint}>Repaus săptămânal normal: 45 h. Reducerea la minimum 24 h este condiționată de compensare.</Text>
       </View>
 
+      <Text style={styles.section}>CARD TAHOGRAF · FIȘIER .DDD</Text>
+      <View style={styles.metricCard}>
+        <TouchableOpacity style={styles.importButton} onPress={importDdd} disabled={dddBusy}><Text style={styles.buttonText}>{dddBusy ? 'SE IMPORTĂ...' : 'IMPORTĂ FIȘIER .DDD'}</Text></TouchableOpacity>
+        <Text style={styles.hint}>{dddMessage}</Text>
+        <Text style={styles.hint}>Fișierul original este păstrat local. Importul nu citește direct cardul prin NFC și nu înlocuiește descărcarea oficială din tahograf.</Text>
+      </View>
       <Text style={styles.disclaimer}>IMPORTANT: GPS-ul estimează deplasarea și oprirea numai cât timp TruckNav primește actualizări de localizare. O oprire nu este automat pauză sau repaus: selectează activitatea corectă. Evidența nu înlocuiește tahograful și nu este document oficial pentru control.</Text>
       <TouchableOpacity style={styles.clearButton} onPress={resetData}><Text style={styles.buttonText}>ȘTERGE EVIDENȚA LOCALĂ</Text></TouchableOpacity>
     </ScrollView>
@@ -245,6 +269,7 @@ const styles = StyleSheet.create({
   autoButton: {backgroundColor: '#34495e', padding: 12, borderRadius: 8, marginBottom: 5},
   autoButtonOn: {backgroundColor: '#1767A5'},
   gpsStatus: {color: '#8fd4ff', fontSize: 12, textAlign: 'center', marginBottom: 8},
+  importButton: {backgroundColor: '#1767A5', padding: 13, borderRadius: 8},
   currentCard: {backgroundColor: '#203448', borderRadius: 12, padding: 18, alignItems: 'center'},
   muted: {color: '#c4d2df', fontSize: 11, fontWeight: 'bold'},
   currentActivity: {color: '#43D17D', fontSize: 21, fontWeight: 'bold', marginTop: 7},
