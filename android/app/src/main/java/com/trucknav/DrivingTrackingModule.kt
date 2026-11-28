@@ -79,6 +79,16 @@ class DrivingTrackingModule(private val context: ReactApplicationContext) : Reac
   }
 
   @ReactMethod
+  fun setActivity(activity: String, promise: Promise) {
+    if (activity !in listOf("driving", "break", "rest", "work", "stop")) { promise.reject("ACTIVITY_INVALID", "Activitate invalidă."); return }
+    try {
+      val intent = Intent(context, DrivingTrackingService::class.java).apply { action = "SET_ACTIVITY"; putExtra("activity", activity) }
+      if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) context.startForegroundService(intent) else context.startService(intent)
+      promise.resolve(true)
+    } catch (e: Exception) { promise.reject("ACTIVITY_SET", e) }
+  }
+
+  @ReactMethod
   fun stop(promise: Promise) {
     try {
       context.stopService(Intent(context, DrivingTrackingService::class.java))
