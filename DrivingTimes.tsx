@@ -176,7 +176,7 @@ export default function DrivingTimes({onBack, gpsSpeedKmh, gpsTimestamp}: {onBac
     const updated: SavedState = {
       activity: next,
       startedAt: end,
-      entries: [...saved.entries, {type: saved.activity, start: saved.startedAt, end}].slice(-1500),
+      entries: saved.entries,
     };
     setSaved(updated);
     setNow(end);
