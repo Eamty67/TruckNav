@@ -151,7 +151,7 @@ export default function App() {
   }
 
   async function geocodeDestination(query: string): Promise<Coordinates> {
-    const url = `${NOMINATIM_URL}?format=jsonv2&limit=1&country=Romania&countrycodes=ro&q=${encodeURIComponent(query)}`;
+    const url = `${NOMINATIM_URL}?format=jsonv2&limit=1&countrycodes=ro&q=${encodeURIComponent(query)}`;
     const response = await fetch(url, {
       headers: {'Accept': 'application/json', 'User-Agent': 'TruckNavRomania/1.0'},
     });
