@@ -1,67 +1,60 @@
-github.com/Eamty67
 
-40
 
-Eamty67 / TruckNav
 
-Q
+name: Build TruckNav APK
 
-Code
+on:
+  push:
+    branches:
+      - main
+  workflow_dispatch:
 
-Issues
+permissions:
+  contents: read
 
-Pull requests
+jobs:
+  build:
+    name: Build Android APK
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
 
-Actions
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
 
-Projects
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
 
-Wiki
+      - name: Set up Java 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
 
-Security and quality
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@v3
 
-Insights
+      - name: Install Android SDK packages
+        run: |
+          yes | sdkmanager --licenses
+          sdkmanager "platform-tools" "platforms;android-37" "build-tools;37.0.0" "ndk;27.1.12297006"
 
-Settings
+      - name: Install JavaScript dependencies
+        run: npm ci
 
-.github/workflows/android-apk.yml
+      - name: Build release APK
+        working-directory: android
+        run: |
+          chmod +x gradlew
+          ./gradlew --no-daemon --stacktrace assembleRelease
 
-Update android-apk.yml #12
-
-All jobs
-
-Summary
-
-Run details
-
-Usage
-
-Workflow file
-
-A Lockfile
-
-Triggered via push now
-
-tifacts
-
-Eamty67 pushed
-
---5374139 main
-
-Status
-
-Failure
-
-This workflow graph cannot be shown
-
-A graph will be generated the next time this workflow is run.
-
-Annotations
-
-1 error
-
-file: .github/workflows/android-apk.yml#L37
-
-Invalid wo
-
-You your yaml syntax on line 37
+      - name: Upload APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: TruckNav-APK
+          path: android/app/build/outputs/apk/release/*.apk
+          if-no-files-found: error
+          retention-days: 14
