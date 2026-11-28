@@ -98,7 +98,7 @@ class DrivingTrackingModule(private val context: ReactApplicationContext) : Reac
 
   @ReactMethod
   fun importDdd(promise: Promise) {
-    val activity = currentActivity
+    val activity = context.currentActivity
     if (activity == null) { promise.reject("NO_ACTIVITY", "Deschide aplicația și încearcă din nou."); return }
     if (dddPromise != null) { promise.reject("PICKER_BUSY", "Alege mai întâi fișierul deja deschis."); return }
     dddPromise = promise
