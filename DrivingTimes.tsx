@@ -1,0 +1,231 @@
+import React, {useEffect, useMemo, useState} from 'react';
+import {View, Text, TouchableOpacity, ScrollView, StyleSheet, Alert} from 'react-native';
+import AsyncStorage from '@react-native-async-storage/async-storage';
+
+type Activity = 'driving' | 'break' | 'rest' | 'work';
+type Entry = {type: Activity; start: number; end: number};
+type SavedState = {activity: Activity; startedAt: number; entries: Entry[]};
+
+const STORAGE_KEY = 'trucknav_driving_times_v1';
+const EMPTY_STATE: SavedState = {activity: 'rest', startedAt: Date.now(), entries: []};
+const LABELS: Record<Activity, string> = {
+  driving: 'CONDUS',
+  break: 'PAUZĂ',
+  rest: 'REPAUS',
+  work: 'ALTĂ MUNCĂ',
+};
+
+function durationText(ms: number): string {
+  const total = Math.max(0, Math.floor(ms / 60000));
+  const hours = Math.floor(total / 60);
+  const minutes = total % 60;
+  return `${String(hours).padStart(2, '0')}:${String(minutes).padStart(2, '0')}`;
+}
+function startOfWeek(time: number): number {
+  const d = new Date(time);
+  d.setHours(0, 0, 0, 0);
+  const day = (d.getDay() + 6) % 7;
+  d.setDate(d.getDate() - day);
+  return d.getTime();
+}
+function sumDriving(entries: Entry[], from: number, to: number): number {
+  return entries.reduce((sum, item) => {
+    if (item.type !== 'driving') return sum;
+    const start = Math.max(item.start, from);
+    const end = Math.min(item.end, to);
+    return sum + Math.max(0, end - start);
+  }, 0);
+}
+
+export default function DrivingTimes({onBack}: {onBack: () => void}) {
+  const [saved, setSaved] = useState<SavedState>(EMPTY_STATE);
+  const [loaded, setLoaded] = useState(false);
+  const [now, setNow] = useState(Date.now());
+
+  useEffect(() => {
+    let alive = true;
+    AsyncStorage.getItem(STORAGE_KEY).then(raw => {
+      if (!alive) return;
+      if (raw) {
+        try {
+          const parsed = JSON.parse(raw) as SavedState;
+          if (parsed && parsed.startedAt && Array.isArray(parsed.entries)) {
+            setSaved(parsed);
+          }
+        } catch (e) {
+          console.log('Date timpi conducere invalide:', e);
+        }
+      }
+      setLoaded(true);
+    }).catch(() => setLoaded(true));
+    const ticker = setInterval(() => setNow(Date.now()), 1000);
+    return () => { alive = false; clearInterval(ticker); };
+  }, []);
+
+  useEffect(() => {
+    if (loaded) AsyncStorage.setItem(STORAGE_KEY, JSON.stringify(saved)).catch(e => console.log('Salvare timpi:', e));
+  }, [saved, loaded]);
+
+  const currentElapsed = Math.max(0, now - saved.startedAt);
+  const entries = useMemo(() => {
+    const cutoff = now - 15 * 24 * 60 * 60 * 1000;
+    return saved.entries.filter(item => item.end > cutoff);
+  }, [saved.entries, now]);
+
+  const dailyDriving = useMemo(() => {
+    let resetAt = 0;
+    entries.forEach(item => {
+      if (item.type === 'rest' && item.end - item.start >= 9 * 3600000) resetAt = Math.max(resetAt, item.end);
+    });
+    if (saved.activity === 'rest' && currentElapsed >= 9 * 3600000) resetAt = Math.max(resetAt, saved.startedAt + 9 * 3600000);
+    const total = sumDriving(entries, resetAt, now);
+    return total + (saved.activity === 'driving' && saved.startedAt >= resetAt ? currentElapsed : 0);
+  }, [entries, saved.activity, saved.startedAt, currentElapsed, now]);
+
+  const weekStart = startOfWeek(now);
+  const thisWeek = sumDriving(entries, weekStart, now) + (saved.activity === 'driving' ? currentElapsed : 0);
+  const previousWeek = sumDriving(entries, weekStart - 7 * 86400000, weekStart);
+  const twoWeekTotal = thisWeek + previousWeek;
+
+  const drivingSinceBreak = useMemo(() => {
+    const chronological = [...entries];
+    if (saved.activity !== 'driving') chronological.push({type: saved.activity, start: saved.startedAt, end: now});
+    let lastReset = 0;
+    let shortBreak = false;
+    chronological.sort((a, b) => a.start - b.start);
+    chronological.forEach(item => {
+      if (item.type === 'break') {
+        const length = item.end - item.start;
+        if (length >= 45 * 60000 || (length >= 30 * 60000 && shortBreak)) {
+          lastReset = item.end;
+          shortBreak = false;
+        } else if (length >= 15 * 60000) {
+          shortBreak = true;
+        }
+      }
+    });
+    const completed = sumDriving(entries, lastReset, now);
+    return completed + (saved.activity === 'driving' && saved.startedAt >= lastReset ? currentElapsed : 0);
+  }, [entries, saved.activity, saved.startedAt, currentElapsed, now]);
+
+  const todayLabel = new Date(now).toLocaleDateString('ro-RO', {weekday: 'long', day: '2-digit', month: 'long'});
+  const nextBreak = Math.max(0, 4.5 * 3600000 - drivingSinceBreak);
+  const dailyRemaining = Math.max(0, 9 * 3600000 - dailyDriving);
+  const weeklyRemaining = Math.max(0, 56 * 3600000 - thisWeek);
+  const fortnightRemaining = Math.max(0, 90 * 3600000 - twoWeekTotal);
+
+  function changeActivity(next: Activity) {
+    if (!loaded || next === saved.activity) return;
+    const end = Date.now();
+    const updated: SavedState = {
+      activity: next,
+      startedAt: end,
+      entries: [...saved.entries, {type: saved.activity, start: saved.startedAt, end}].slice(-1500),
+    };
+    setSaved(updated);
+    setNow(end);
+    if (next === 'driving') {
+      if (drivingSinceBreak >= 4.5 * 3600000) {
+        Alert.alert('Pauză obligatorie', 'Ai ajuns la 4 ore și 30 de minute de condus. Ia pauza obligatorie înainte să continui.');
+      } else if (dailyDriving >= 9 * 3600000) {
+        Alert.alert('Limită zilnică', 'Ai atins 9 ore de condus. Extensia la 10 ore este permisă doar de cel mult două ori pe săptămână.');
+      }
+    }
+  }
+
+  function resetData() {
+    Alert.alert('Șterge evidența?', 'Această acțiune șterge timpii salvați pe acest telefon.', [
+      {text: 'Renunță', style: 'cancel'},
+      {text: 'Șterge', style: 'destructive', onPress: () => setSaved({...EMPTY_STATE, startedAt: Date.now(), entries: []})},
+    ]);
+  }
+
+  if (!loaded) {
+    return <View style={styles.container}><Text style={styles.text}>Se încarcă evidența...</Text></View>;
+  }
+
+  return (
+    <ScrollView style={styles.container} contentContainerStyle={styles.content}>
+      <View style={styles.topRow}>
+        <Text style={styles.title}>TIMPI DE CONDUS UE</Text>
+        <TouchableOpacity style={styles.backButton} onPress={onBack}><Text style={styles.buttonText}>ÎNAPOI</Text></TouchableOpacity>
+      </View>
+      <Text style={styles.date}>{todayLabel}</Text>
+      <View style={styles.currentCard}>
+        <Text style={styles.muted}>ACTIVITATE CURENTĂ</Text>
+        <Text style={styles.currentActivity}>{LABELS[saved.activity]}</Text>
+        <Text style={styles.clock}>{durationText(currentElapsed)}</Text>
+        <Text style={styles.muted}>Cronometru salvat automat pe telefon</Text>
+      </View>
+
+      <Text style={styles.section}>ÎNREGISTREAZĂ ACTIVITATEA</Text>
+      <View style={styles.activityGrid}>
+        {(['driving', 'break', 'rest', 'work'] as Activity[]).map(type => (
+          <TouchableOpacity key={type} style={[styles.activityButton, saved.activity === type && styles.activeButton, type === 'driving' && styles.driveButton]} onPress={() => changeActivity(type)}>
+            <Text style={styles.buttonText}>{LABELS[type]}</Text>
+          </TouchableOpacity>
+        ))}
+      </View>
+
+      <Text style={styles.section}>LIMITE ȘI TIMP RĂMAS</Text>
+      <View style={styles.metricCard}>
+        <View style={styles.metricRow}><Text style={styles.metricLabel}>Până la pauza de 45 min</Text><Text style={styles.metricValue}>{durationText(nextBreak)}</Text></View>
+        <View style={styles.bar}><View style={[styles.fill, {width: `${Math.min(100, drivingSinceBreak / (4.5 * 3600000) * 100)}%`, backgroundColor: '#E6A23C'}]} /></View>
+        <Text style={styles.hint}>După maximum 4 h 30 min de condus: pauză 45 min sau 15 min + 30 min.</Text>
+      </View>
+      <View style={styles.metricCard}>
+        <View style={styles.metricRow}><Text style={styles.metricLabel}>Condus zilnic (max. normal 9 h)</Text><Text style={styles.metricValue}>{durationText(dailyDriving)} / 09:00</Text></View>
+        <View style={styles.bar}><View style={[styles.fill, {width: `${Math.min(100, dailyDriving / (9 * 3600000) * 100)}%` }]} /></View>
+        <Text style={styles.hint}>Extindere la 10 h este permisă cel mult de două ori pe săptămână.</Text>
+      </View>
+      <View style={styles.metricCard}>
+        <View style={styles.metricRow}><Text style={styles.metricLabel}>Săptămâna curentă (max. 56 h)</Text><Text style={styles.metricValue}>{durationText(thisWeek)} / 56:00</Text></View>
+        <View style={styles.bar}><View style={[styles.fill, {width: `${Math.min(100, thisWeek / (56 * 3600000) * 100)}%` }]} /></View>
+        <Text style={styles.hint}>Mai poți conduce: {durationText(weeklyRemaining)}.</Text>
+      </View>
+      <View style={styles.metricCard}>
+        <View style={styles.metricRow}><Text style={styles.metricLabel}>Două săptămâni (max. 90 h)</Text><Text style={styles.metricValue}>{durationText(twoWeekTotal)} / 90:00</Text></View>
+        <View style={styles.bar}><View style={[styles.fill, {width: `${Math.min(100, twoWeekTotal / (90 * 3600000) * 100)}%`, backgroundColor: '#D28B39'}]} /></View>
+        <Text style={styles.hint}>Mai poți conduce în intervalul de două săptămâni: {durationText(fortnightRemaining)}.</Text>
+      </View>
+      <View style={styles.metricCard}>
+        <Text style={styles.metricLabel}>Repausul înregistrat acum</Text>
+        <Text style={styles.metricValue}>{saved.activity === 'rest' ? durationText(currentElapsed) : 'Nu este activ'}</Text>
+        <Text style={styles.hint}>Repaus zilnic normal: 11 h. Redus: minimum 9 h, cu limitele și condițiile legale.</Text>
+        <Text style={styles.hint}>Repaus săptămânal normal: 45 h. Reducerea la minimum 24 h este condiționată de compensare.</Text>
+      </View>
+
+      <Text style={styles.disclaimer}>IMPORTANT: evidență manuală orientativă, nu tahograf și nu verificare legală automată. Introdu corect toate activitățile, inclusiv condusul anterior și perioadele de muncă. Respectă tahograful, Regulamentul (CE) 561/2006 și derogările aplicabile cursei tale.</Text>
+      <TouchableOpacity style={styles.clearButton} onPress={resetData}><Text style={styles.buttonText}>ȘTERGE EVIDENȚA LOCALĂ</Text></TouchableOpacity>
+    </ScrollView>
+  );
+}
+
+const styles = StyleSheet.create({
+  container: {flex: 1, backgroundColor: '#101820'},
+  content: {padding: 14, paddingBottom: 30},
+  topRow: {flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center'},
+  title: {color: '#fff', fontSize: 18, fontWeight: 'bold'},
+  backButton: {backgroundColor: '#34495e', padding: 10, borderRadius: 7},
+  buttonText: {color: '#fff', fontWeight: 'bold', textAlign: 'center', fontSize: 12},
+  date: {color: '#b8c8d6', marginTop: 6, marginBottom: 10, textTransform: 'capitalize'},
+  currentCard: {backgroundColor: '#203448', borderRadius: 12, padding: 18, alignItems: 'center'},
+  muted: {color: '#c4d2df', fontSize: 11, fontWeight: 'bold'},
+  currentActivity: {color: '#43D17D', fontSize: 21, fontWeight: 'bold', marginTop: 7},
+  clock: {color: '#fff', fontSize: 42, fontWeight: 'bold', fontVariant: ['tabular-nums'], marginVertical: 5},
+  section: {color: '#43D17D', fontSize: 14, fontWeight: 'bold', marginTop: 18, marginBottom: 8},
+  activityGrid: {flexDirection: 'row', flexWrap: 'wrap', gap: 8},
+  activityButton: {width: '48%', backgroundColor: '#34495e', padding: 14, borderRadius: 8, minHeight: 48, justifyContent: 'center'},
+  activeButton: {borderWidth: 2, borderColor: '#43D17D'},
+  driveButton: {backgroundColor: '#1767A5'},
+  metricCard: {backgroundColor: '#203448', borderRadius: 9, padding: 12, marginBottom: 8},
+  metricRow: {flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', gap: 8},
+  metricLabel: {color: '#fff', fontWeight: 'bold', flex: 1, fontSize: 12},
+  metricValue: {color: '#8fd4ff', fontWeight: 'bold', fontSize: 15, fontVariant: ['tabular-nums']},
+  bar: {height: 8, backgroundColor: '#0d1923', borderRadius: 5, marginTop: 9, overflow: 'hidden'},
+  fill: {height: 8, backgroundColor: '#43D17D', borderRadius: 5},
+  hint: {color: '#c4d2df', fontSize: 11, marginTop: 7, lineHeight: 16},
+  text: {color: '#fff'},
+  disclaimer: {color: '#ffd27a', fontSize: 11, lineHeight: 17, marginTop: 10},
+  clearButton: {backgroundColor: '#9e3030', padding: 12, borderRadius: 8, marginTop: 14},
+});
