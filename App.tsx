@@ -2,7 +2,7 @@ import React, {useEffect, useRef, useState} from 'react';
 import {
   View, Text, TextInput, TouchableOpacity, StyleSheet,
   Alert, ScrollView, Keyboard, Linking, ActivityIndicator,
-  PermissionsAndroid, Platform
+  PermissionsAndroid, Platform, NativeModules
 } from 'react-native';
 import MapView, {Marker, Polyline, UrlTile} from 'react-native-maps';
 import Geolocation from '@react-native-community/geolocation';
@@ -142,6 +142,12 @@ export default function App() {
         Alert.alert('GPS', 'Permisiunea GPS este necesară pentru poziția camionului.');
         return;
       }
+    }
+
+    try {
+      await NativeModules.DrivingTracking?.start();
+    } catch (trackingError) {
+      console.log('Serviciul GPS în fundal nu a pornit:', trackingError);
     }
 
     Geolocation.getCurrentPosition(
