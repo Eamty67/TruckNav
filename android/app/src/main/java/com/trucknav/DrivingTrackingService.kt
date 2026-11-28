@@ -36,6 +36,8 @@ class DrivingTrackingService : Service(), LocationListener {
     } else {
       startForeground(7102, notification)
     }
+    activity = prefs.getString("activity", "unknown") ?: "unknown"
+    activityStarted = prefs.getLong("activity_started", System.currentTimeMillis())
     locationManager = getSystemService(Context.LOCATION_SERVICE) as LocationManager
     beginUpdates()
   }
@@ -119,6 +121,10 @@ class DrivingTrackingService : Service(), LocationListener {
       stopForeground(STOP_FOREGROUND_REMOVE)
       stopSelf()
       return START_NOT_STICKY
+    }
+    if (intent?.action == "SET_ACTIVITY") {
+      val next = intent.getStringExtra("activity")
+      if (next in listOf("driving", "break", "rest", "work", "stop")) switchActivity(next!!, System.currentTimeMillis())
     }
     return START_STICKY
   }
