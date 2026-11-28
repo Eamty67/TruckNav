@@ -4,6 +4,10 @@ import android.Manifest
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.os.Build
+import android.app.Activity
+import android.net.Uri
+import java.io.File
+import com.facebook.react.bridge.ActivityEventListener
 import androidx.core.content.ContextCompat
 import com.facebook.react.ReactPackage
 import com.facebook.react.bridge.Promise
@@ -13,7 +17,49 @@ import com.facebook.react.bridge.ReactMethod
 import com.facebook.react.uimanager.ViewManager
 import com.facebook.react.bridge.NativeModule
 
-class DrivingTrackingModule(private val context: ReactApplicationContext) : ReactContextBaseJavaModule(context) {
+class DrivingTrackingModule(private val context: ReactApplicationContext) : ReactContextBaseJavaModule(context), ActivityEventListener {
+  private var dddPromise: Promise? = null
+  private val pickerRequestCode = 7103
+
+  init { context.addActivityEventListener(this) }
+
+  override fun onActivityResult(activity: Activity, requestCode: Int, resultCode: Int, data: Intent?) {
+    if (requestCode != pickerRequestCode) return
+    val promise = dddPromise
+    dddPromise = null
+    if (promise == null) return
+    if (resultCode != Activity.RESULT_OK || data?.data == null) {
+      promise.reject("DDD_CANCELLED", "Importul fișierului a fost anulat.")
+      return
+    }
+    try {
+      val uri: Uri = data.data!!
+      val name = context.contentResolver.query(uri, null, null, null, null)?.use { cursor ->
+        val index = cursor.getColumnIndex(android.provider.OpenableColumns.DISPLAY_NAME)
+        if (cursor.moveToFirst() && index >= 0) cursor.getString(index) else "card_sofer.ddd"
+      } ?: "card_sofer.ddd"
+      if (!name.lowercase().endsWith(".ddd")) {
+        promise.reject("DDD_FORMAT", "Alege un fișier cu extensia .DDD.")
+        return
+      }
+      val folder = File(context.filesDir, "tachograph")
+      if (!folder.exists()) folder.mkdirs()
+      val target = File(folder, "card_${System.currentTimeMillis()}.ddd")
+      val input = context.contentResolver.openInputStream(uri) ?: throw Exception("Fișierul nu poate fi citit.")
+      input.use { source -> target.outputStream().use { output -> source.copyTo(output) } }
+      val result = com.facebook.react.bridge.Arguments.createMap()
+      result.putString("fileName", name)
+      result.putDouble("sizeBytes", target.length().toDouble())
+      result.putString("storedName", target.name)
+      result.putString("status", "imported")
+      promise.resolve(result)
+    } catch (e: Exception) {
+      promise.reject("DDD_IMPORT", e)
+    }
+  }
+
+  override fun onNewIntent(intent: Intent) {}
+
   override fun getName() = "DrivingTracking"
 
   @ReactMethod
@@ -39,6 +85,20 @@ class DrivingTrackingModule(private val context: ReactApplicationContext) : Reac
       context.stopService(Intent(context, DrivingTrackingService::class.java))
       promise.resolve(true)
     } catch (e: Exception) { promise.reject("TRACKING_STOP", e) }
+  }
+
+  @ReactMethod
+  fun importDdd(promise: Promise) {
+    val activity = currentActivity
+    if (activity == null) { promise.reject("NO_ACTIVITY", "Deschide aplicația și încearcă din nou."); return }
+    if (dddPromise != null) { promise.reject("PICKER_BUSY", "Alege mai întâi fișierul deja deschis."); return }
+    dddPromise = promise
+    val intent = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
+      addCategory(Intent.CATEGORY_OPENABLE)
+      type = "*/*"
+      putExtra(Intent.EXTRA_MIME_TYPES, arrayOf("application/octet-stream", "application/vnd.tachograph", "application/x-ddd"))
+    }
+    try { activity.startActivityForResult(intent, pickerRequestCode) } catch (e: Exception) { dddPromise = null; promise.reject("DDD_PICKER", e) }
   }
 
   @ReactMethod
