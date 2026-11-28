@@ -26,52 +26,29 @@ const INITIAL_REGION = {
   longitudeDelta: 0.08,
 };
 const OSM_TILE_URL = 'https://tile.openstreetmap.org/{z}/{x}/{y}.png';
-const HERE_ROUTING_URL = 'https://router.hereapi.com/v8/routes';
+const VALHALLA_ROUTING_URL = 'https://valhalla1.openstreetmap.de/route';
 const NOMINATIM_URL = 'https://nominatim.openstreetmap.org/search';
 const OVERPASS_URL = 'https://overpass-api.de/api/interpreter';
 
-// HERE Flexible Polyline decoder (2D/3D). Coordinates are returned as [lat, lon].
-function decodeFlexiblePolyline(encoded: string): Coordinates[] {
-  const alphabet = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_';
-  let index = 0;
-
-  const decodeUnsignedVarint = (): number => {
-    let result = 0;
-    let shift = 0;
-    let value: number;
-    do {
-      if (index >= encoded.length) throw new Error('Geometrie HERE incompletă.');
-      const char = encoded[index++];
-      value = alphabet.indexOf(char);
-      if (value < 0) throw new Error('Geometrie HERE invalidă.');
-      result |= (value & 0x1f) << shift;
-      shift += 5;
-    } while (value >= 0x20);
-    return result;
-  };
-
-  const decodeSigned = (): number => {
-    const value = decodeUnsignedVarint();
-    return value & 1 ? ~(value >> 1) : value >> 1;
-  };
-
-  if (!encoded || encoded.length < 4) return [];
-  const version = decodeUnsignedVarint();
-  if (version !== 1) throw new Error('Versiune de geometrie HERE neacceptată.');
-  const precision = decodeUnsignedVarint();
-  const thirdDim = decodeUnsignedVarint();
-  if (thirdDim !== 0) decodeUnsignedVarint();
-
-  const factor = Math.pow(10, precision);
-  let lat = 0;
-  let lon = 0;
+// Decode Valhalla polyline6 geometry.
+function decodePolyline6(encoded: string): Coordinates[] {
   const points: Coordinates[] = [];
-
+  let index = 0, latitude = 0, longitude = 0;
+  const readValue = (): number => {
+    let result = 0, shift = 0, byte: number;
+    do {
+      if (index >= encoded.length) throw new Error('Geometria traseului este incompletă.');
+      byte = encoded.charCodeAt(index++) - 63;
+      if (byte < 0 || byte > 63) throw new Error('Geometria traseului este invalidă.');
+      result |= (byte & 0x1f) << shift;
+      shift += 5;
+    } while (byte >= 0x20);
+    return (result & 1) ? ~(result >> 1) : (result >> 1);
+  };
   while (index < encoded.length) {
-    lat += decodeSigned();
-    lon += decodeSigned();
-    if (thirdDim !== 0) decodeSigned();
-    points.push({latitude: lat / factor, longitude: lon / factor});
+    latitude += readValue();
+    longitude += readValue();
+    points.push({latitude: latitude / 1000000, longitude: longitude / 1000000});
   }
   return points;
 }
@@ -90,7 +67,6 @@ export default function App() {
 
   const [position, setPosition] = useState<Coordinates | null>(null);
   const [destination, setDestination] = useState('');
-  const [hereApiKey, setHereApiKey] = useState('');
   const [routeCoords, setRouteCoords] = useState<Coordinates[]>([]);
   const [loading, setLoading] = useState(false);
   const [navigation, setNavigation] = useState(false);
@@ -118,12 +94,11 @@ export default function App() {
 
   async function loadSettings() {
     try {
-      const [key, savedTruck, savedPlaces] = await Promise.all([
-        AsyncStorage.getItem('here_api_key'),
+      const [savedTruck, savedPlaces] = await Promise.all([
         AsyncStorage.getItem('truck_settings'),
         AsyncStorage.getItem('saved_destinations'),
       ]);
-      if (key) setHereApiKey(key);
+      await AsyncStorage.removeItem('here_api_key');
       if (savedTruck) setTruck({...truck, ...JSON.parse(savedTruck)});
       if (savedPlaces) setSavedDestinations(JSON.parse(savedPlaces));
     } catch (error) {
@@ -133,11 +108,8 @@ export default function App() {
 
   async function saveSettings() {
     try {
-      await Promise.all([
-        AsyncStorage.setItem('here_api_key', hereApiKey.trim()),
-        AsyncStorage.setItem('truck_settings', JSON.stringify(truck)),
-      ]);
-      Alert.alert('Succes', 'Setările camionului și cheia HERE au fost salvate.');
+      await AsyncStorage.setItem('truck_settings', JSON.stringify(truck));
+      Alert.alert('Succes', 'Setările camionului au fost salvate. Rutarea gratuită nu necesită cheie API.');
       setShowSettings(false);
     } catch (error) {
       Alert.alert('Eroare', 'Setările nu au putut fi salvate.');
@@ -236,12 +208,6 @@ export default function App() {
       Alert.alert('Destinație', 'Introdu destinația din România.');
       return;
     }
-    if (!hereApiKey.trim()) {
-      Alert.alert('Cheie HERE', 'Introdu cheia API HERE în Setări.');
-      setShowSettings(true);
-      return;
-    }
-
     setLoading(true);
     try {
       const target = await geocodeDestination(destination.trim());
@@ -251,60 +217,66 @@ export default function App() {
       const weightKg = Math.round(numberOrThrow(truck.weight, 'greutate') * 1000);
       const axleCount = Math.round(numberOrThrow(truck.axles, 'număr axe'));
 
-      const params = new URLSearchParams({
-        origin: `${position.latitude},${position.longitude}`,
-        destination: `${target.latitude},${target.longitude}`,
-        transportMode: 'truck',
-        routingMode: 'fast',
-        return: 'polyline,summary,actions,instructions',
-        spans: 'maxSpeed',
-        lang: 'ro-RO',
-        'vehicle[height]': String(heightCm),
-        'vehicle[width]': String(widthCm),
-        'vehicle[length]': String(lengthCm),
-        'vehicle[grossWeight]': String(weightKg),
-        'vehicle[currentWeight]': String(weightKg),
-        'vehicle[axleCount]': String(axleCount),
-        'avoid[features]': 'uTurns',
-        apiKey: hereApiKey.trim(),
-      });
+      const requestBody = {
+        locations: [
+          {lat: position.latitude, lon: position.longitude},
+          {lat: target.latitude, lon: target.longitude},
+        ],
+        costing: 'truck',
+        costing_options: {
+          truck: {
+            height: Number(truck.height.replace(',', '.')),
+            width: Number(truck.width.replace(',', '.')),
+            length: Number(truck.length.replace(',', '.')),
+            weight: Number(truck.weight.replace(',', '.')),
+            axle_count: axleCount,
+            use_highways: 0.8,
+            use_tolls: 0.5,
+            hgv_no_access_penalty: 43200,
+          },
+        },
+        directions_options: {language: 'ro-RO'},
+        units: 'kilometers',
+        shape_format: 'polyline6',
+      };
 
-      const response = await fetch(`${HERE_ROUTING_URL}?${params.toString()}`);
+      const response = await fetch(VALHALLA_ROUTING_URL, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'Accept': 'application/json',
+          'X-Client-Id': 'TruckNav-Romania',
+        },
+        body: JSON.stringify(requestBody),
+      });
       const data = await response.json();
-      if (!response.ok || data?.error) {
-        throw new Error(data?.cause || data?.title || data?.error_description || `HERE a răspuns cu HTTP ${response.status}.`);
+      if (!response.ok || data?.error || data?.trip?.status !== 0) {
+        const detail = data?.error || data?.status_message || data?.trip?.status_message;
+        throw new Error(detail || `Serviciul gratuit Valhalla a răspuns cu HTTP ${response.status}.`);
       }
-      const sections = data?.routes?.[0]?.sections;
-      if (!Array.isArray(sections) || sections.length === 0) {
-        throw new Error('HERE nu a găsit un traseu pentru dimensiunile camionului introduse.');
+
+      const legs = data?.trip?.legs;
+      if (!Array.isArray(legs) || legs.length === 0) {
+        throw new Error('Valhalla nu a găsit un traseu pentru dimensiunile camionului introduse.');
       }
 
       const allPoints: Coordinates[] = [];
       const instructions: string[] = [];
-      const speedValues = new Set<string>();
-      let totalLength = 0;
-      let totalDuration = 0;
-      sections.forEach((section: any) => {
-        if (section.polyline) allPoints.push(...decodeFlexiblePolyline(section.polyline));
-        (section.spans || []).forEach((span: any) => {
-          if (typeof span.maxSpeed === 'number' && Number.isFinite(span.maxSpeed)) {
-            speedValues.add(`${Math.round(span.maxSpeed * 3.6)} km/h`);
-          } else if (span.maxSpeed === 'unlimited') {
-            speedValues.add('fără limită indicată');
-          }
-        });
-        totalLength += Number(section.summary?.length || 0);
-        totalDuration += Number(section.summary?.duration || 0);
-        (section.actions || []).forEach((action: any) => {
-          if (action.instruction) instructions.push(action.instruction);
+      legs.forEach((leg: any) => {
+        if (leg.shape) allPoints.push(...decodePolyline6(leg.shape));
+        (leg.maneuvers || []).forEach((maneuver: any) => {
+          if (maneuver.instruction) instructions.push(String(maneuver.instruction));
         });
       });
-      if (allPoints.length < 2) throw new Error('HERE a returnat un traseu fără geometrie validă.');
+      const summary = data.trip.summary || {};
+      const totalLength = Number(summary.length || 0);
+      const totalDuration = Number(summary.time || 0);
+      if (allPoints.length < 2) throw new Error('Valhalla a returnat un traseu fără geometrie validă.');
 
       setRouteCoords(allPoints);
       setRouteSummary(`${(totalLength / 1000).toFixed(1)} km · ${Math.round(totalDuration / 60)} min`);
       setRouteInstructions(instructions);
-      setRouteSpeedLimits(Array.from(speedValues));
+      setRouteSpeedLimits([]);
       setNavigation(true);
       loadSpeedCameras(allPoints);
       mapRef.current?.fitToCoordinates(allPoints, {
@@ -383,18 +355,8 @@ export default function App() {
 
       {showSettings ? (
         <ScrollView style={styles.settings} keyboardShouldPersistTaps="handled">
-          <Text style={styles.sectionTitle}>HERE ROUTING API</Text>
-          <Text style={styles.helpText}>Cheia HERE se obține gratuit în contul HERE Platform. Nu mai este necesară cheia Google Maps.</Text>
-          <TextInput
-            style={styles.input}
-            value={hereApiKey}
-            onChangeText={setHereApiKey}
-            placeholder="Introdu cheia API HERE"
-            placeholderTextColor="#888"
-            autoCapitalize="none"
-            autoCorrect={false}
-          />
-          <Text style={styles.sectionTitle}>DATE CAMION</Text>
+          <Text style={styles.sectionTitle}>DATE CAMION · RUTARE GRATUITĂ VALHALLA</Text>
+          <Text style={styles.helpText}>Fără cheie API și fără card. Traseele folosesc datele OpenStreetMap; restricțiile pot fi incomplete și trebuie verificate cu indicatoarele rutiere.</Text>
           {truckFields.map(({field, label, suffix}) => (
             <View key={field}>
               <Text style={styles.label}>{label} ({suffix})</Text>
@@ -479,7 +441,7 @@ export default function App() {
             </Text>
             {navigation && <Text style={styles.routeSummary}>{routeSummary}</Text>}
             {navigation && routeSpeedLimits.length > 0 && (
-              <Text style={styles.speedInfo}>LIMITE DE VITEZĂ PE TRASEU (HERE): {routeSpeedLimits.slice(0, 8).join(' · ')}</Text>
+              <Text style={styles.speedInfo}>RUTARE CAMION: Valhalla / OpenStreetMap · limitele de viteză nu sunt validate pe fiecare segment</Text>
             )}
             {navigation && <Text style={styles.cameraInfo}>RADARE FIXE OSM ÎN ZONA TRASEULUI: {speedCameras.length} · date comunitare, pot fi incomplete</Text>}
             <Text style={styles.vignetteInfo}>ROVINIETĂ: verifică valabilitatea înainte de plecare. Aplicația nu verifică automat plata.</Text>
