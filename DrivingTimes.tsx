@@ -73,6 +73,37 @@ export default function DrivingTimes({onBack, gpsSpeedKmh, gpsTimestamp}: {onBac
     if (loaded) AsyncStorage.setItem(STORAGE_KEY, JSON.stringify(saved)).catch(e => console.log('Salvare timpi:', e));
   }, [saved, loaded]);
 
+  useEffect(() => {
+    if (!loaded || !NativeModules.DrivingTracking?.getState) return;
+    let alive = true;
+    const syncNative = async () => {
+      try {
+        const native = await NativeModules.DrivingTracking.getState();
+        if (!alive || !native.lastLocationTime || Date.now() - native.lastLocationTime > 120000) return;
+        const nativeEntries = JSON.parse(native.history || '[]') as Entry[];
+        const validEntries = nativeEntries.filter(item =>
+          ['driving', 'break', 'rest', 'work', 'stop'].includes(item.type) &&
+          Number.isFinite(item.start) && Number.isFinite(item.end) && item.end > item.start
+        );
+        setSaved(previous => {
+          const merged = [...previous.entries];
+          validEntries.forEach(item => {
+            if (!merged.some(old => old.start === item.start && old.end === item.end && old.type === item.type)) merged.push(item);
+          });
+          const nextActivity = ['driving', 'break', 'rest', 'work', 'stop'].includes(native.activity) ? native.activity as Activity : previous.activity;
+          const nextStarted = native.activityStarted > 0 ? native.activityStarted : previous.startedAt;
+          if (merged.length === previous.entries.length && nextActivity === previous.activity && nextStarted === previous.startedAt) return previous;
+          return {activity: nextActivity, startedAt: nextStarted, entries: merged.slice(-1500)};
+        });
+      } catch (e) { console.log('Sincronizare jurnal GPS:', e); }
+    };
+    syncNative();
+    const timer = setInterval(syncNative, 10000);
+    return () => { alive = false; clearInterval(timer); };
+  }, [loaded]);
+
+
+
   // GPS: peste 8 km/h = deplasare; sub 3 km/h timp de 3 minute = oprire.
   // Oprirea rămâne neclasificată până când șoferul alege pauză, repaus sau muncă.
   useEffect(() => {
@@ -80,18 +111,10 @@ export default function DrivingTimes({onBack, gpsSpeedKmh, gpsTimestamp}: {onBac
     if (gpsSpeedKmh !== null && Number.isFinite(gpsSpeedKmh) && gpsSpeedKmh >= 8) {
       stationarySince.current = null;
       setGpsMessage(`GPS activ · ${gpsSpeedKmh.toFixed(0)} km/h`);
-      if (saved.activity !== 'driving' && Date.now() - lastAutoChange.current > 15000) {
-        lastAutoChange.current = Date.now();
-        changeActivity('driving');
-      }
     } else if (gpsSpeedKmh !== null && Number.isFinite(gpsSpeedKmh) && gpsSpeedKmh < 3) {
       if (stationarySince.current === null) stationarySince.current = Date.now();
       const stoppedFor = Date.now() - stationarySince.current;
       setGpsMessage(stoppedFor >= 180000 ? 'Camion oprit · clasifică oprirea' : 'GPS activ · verific oprirea');
-      if (stoppedFor >= 180000 && saved.activity === 'driving' && Date.now() - lastAutoChange.current > 15000) {
-        lastAutoChange.current = Date.now();
-        changeActivity('stop');
-      }
     } else {
       stationarySince.current = null;
       setGpsMessage('GPS activ · viteză neconcludentă');
