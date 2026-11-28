@@ -2,15 +2,35 @@ github.com/Eamty67
 
 40
 
-ll jobs
+Eamty67 / TruckNav
 
-Build Android APK
+Q
 
-Build Android APK failed 4 minutes ago in 16s
+Code
 
-Q Search logs
+Issues
 
-C
+Pull requests
+
+Actions
+
+Projects
+
+Wiki
+
+Security and quality
+
+Insights
+
+Settings
+
+.github/workflows/android-apk.yml
+
+Update android-apk.yml #12
+
+All jobs
+
+Summary
 
 Run details
 
@@ -18,112 +38,30 @@ Usage
 
 Workflow file
 
-8Lockfile
+A Lockfile
 
-Set up job
+Triggered via push now
 
-Checkout repository
+tifacts
 
-Set up Node.js
+Eamty67 pushed
 
-Set up Java 17
+--5374139 main
 
-Set up Android SDK
+Status
 
-Install Android SDK packages
+Failure
 
-11
+This workflow graph cannot be shown
 
-Run sdkmanager "platform-tools" "platforms; android-37" "build-tools: 37.0.0"
+A graph will be generated the next time this workflow is run.
 
-"ndk; 27.1.12297006" ARNING: The SDK Manager CLI tool (sdkmanager) is deprecated. Use Android CLI
+Annotations
 
-nstead
+1 error
 
-'android' binary can also be found in the cmdline-tools directory, and
+file: .github/workflows/android-apk.yml#L37
 
-'android sdk' is the replacement for 'sdkmanager'.
+Invalid wo
 
-To learn more about the Android CLI and how to use it, see the documentation
-
-(https://d.android.com/tools/agents/android-cli)
-
-12
-
-14
-
-Loading package
-
-Loading local repository.
-
-16
-
-18
-
-19
-
-20
-
-21
-
-23
-
-24
-
-25
-
-===]
-
-] 3% Loading local repository...
-
-] 3% Fetch remote repository..
-
-3% Fetch remote repository...
-
-] 4% Fetch remote repository..
-
-1 5% Fetch remote repository...
-
-] 5% Fetch remote repository...
-
-] 6% Fetch remote repository...
-
-1 7% Fet ote repository.
-
-] 7% Computing updates..
-
-1
-
-8% Computing updates...
-
-1 10% Computing updates..
-
-26
-
-Warning: Failed to find package 'platforms; android-37'
-
-27
-
-10% Computing updates...
-
-29
-
-completed with exit code
-
-Install dependencies
-
-Build APK
-
-Verify APK
-
-Upload APK
-
-Post Set up Java 17
-
-Post Set up Node.js
-
-Post Checkout repository
-
-Complete job
-
-25
+You your yaml syntax on line 37
