@@ -2,7 +2,7 @@ import React, {useEffect, useMemo, useState} from 'react';
 import {View, Text, TouchableOpacity, ScrollView, StyleSheet, Alert} from 'react-native';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 
-type Activity = 'driving' | 'break' | 'rest' | 'work';
+type Activity = 'driving' | 'break' | 'rest' | 'work' | 'stop';
 type Entry = {type: Activity; start: number; end: number};
 type SavedState = {activity: Activity; startedAt: number; entries: Entry[]};
 
@@ -13,6 +13,7 @@ const LABELS: Record<Activity, string> = {
   break: 'PAUZĂ',
   rest: 'REPAUS',
   work: 'ALTĂ MUNCĂ',
+  stop: 'OPRIRE NECLASIFICATĂ',
 };
 
 function durationText(ms: number): string {
@@ -37,10 +38,14 @@ function sumDriving(entries: Entry[], from: number, to: number): number {
   }, 0);
 }
 
-export default function DrivingTimes({onBack}: {onBack: () => void}) {
+export default function DrivingTimes({onBack, gpsSpeedKmh, gpsTimestamp}: {onBack: () => void; gpsSpeedKmh: number | null; gpsTimestamp: number}) {
   const [saved, setSaved] = useState<SavedState>(EMPTY_STATE);
   const [loaded, setLoaded] = useState(false);
   const [now, setNow] = useState(Date.now());
+  const [autoGps, setAutoGps] = useState(true);
+  const [gpsMessage, setGpsMessage] = useState('Aștept date GPS...');
+  const stationarySince = React.useRef<number | null>(null);
+  const lastAutoChange = React.useRef<number>(0);
 
   useEffect(() => {
     let alive = true;
@@ -65,6 +70,32 @@ export default function DrivingTimes({onBack}: {onBack: () => void}) {
   useEffect(() => {
     if (loaded) AsyncStorage.setItem(STORAGE_KEY, JSON.stringify(saved)).catch(e => console.log('Salvare timpi:', e));
   }, [saved, loaded]);
+
+  // GPS: peste 8 km/h = deplasare; sub 3 km/h timp de 3 minute = oprire.
+  // Oprirea rămâne neclasificată până când șoferul alege pauză, repaus sau muncă.
+  useEffect(() => {
+    if (!loaded || !autoGps || !gpsTimestamp || now - gpsTimestamp > 30000) return;
+    if (gpsSpeedKmh !== null && Number.isFinite(gpsSpeedKmh) && gpsSpeedKmh >= 8) {
+      stationarySince.current = null;
+      setGpsMessage(`GPS activ · ${gpsSpeedKmh.toFixed(0)} km/h`);
+      if (saved.activity !== 'driving' && Date.now() - lastAutoChange.current > 15000) {
+        lastAutoChange.current = Date.now();
+        changeActivity('driving');
+      }
+    } else if (gpsSpeedKmh !== null && Number.isFinite(gpsSpeedKmh) && gpsSpeedKmh < 3) {
+      if (stationarySince.current === null) stationarySince.current = Date.now();
+      const stoppedFor = Date.now() - stationarySince.current;
+      setGpsMessage(stoppedFor >= 180000 ? 'Camion oprit · clasifică oprirea' : 'GPS activ · verific oprirea');
+      if (stoppedFor >= 180000 && saved.activity === 'driving' && Date.now() - lastAutoChange.current > 15000) {
+        lastAutoChange.current = Date.now();
+        changeActivity('stop');
+      }
+    } else {
+      stationarySince.current = null;
+      setGpsMessage('GPS activ · viteză neconcludentă');
+    }
+  }, [gpsSpeedKmh, gpsTimestamp, autoGps, loaded, saved.activity, now]);
+
 
   const currentElapsed = Math.max(0, now - saved.startedAt);
   const entries = useMemo(() => {
@@ -151,6 +182,8 @@ export default function DrivingTimes({onBack}: {onBack: () => void}) {
         <TouchableOpacity style={styles.backButton} onPress={onBack}><Text style={styles.buttonText}>ÎNAPOI</Text></TouchableOpacity>
       </View>
       <Text style={styles.date}>{todayLabel}</Text>
+      <TouchableOpacity style={[styles.autoButton, autoGps && styles.autoButtonOn]} onPress={() => {setAutoGps(v => !v); stationarySince.current = null;}}><Text style={styles.buttonText}>{autoGps ? '● DETECTARE GPS ACTIVĂ' : '○ PORNEȘTE DETECTAREA GPS'}</Text></TouchableOpacity>
+      <Text style={styles.gpsStatus}>{autoGps ? gpsMessage : 'Detectarea automată este oprită'}</Text>
       <View style={styles.currentCard}>
         <Text style={styles.muted}>ACTIVITATE CURENTĂ</Text>
         <Text style={styles.currentActivity}>{LABELS[saved.activity]}</Text>
@@ -160,7 +193,7 @@ export default function DrivingTimes({onBack}: {onBack: () => void}) {
 
       <Text style={styles.section}>ÎNREGISTREAZĂ ACTIVITATEA</Text>
       <View style={styles.activityGrid}>
-        {(['driving', 'break', 'rest', 'work'] as Activity[]).map(type => (
+        {(['driving', 'break', 'rest', 'work', 'stop'] as Activity[]).map(type => (
           <TouchableOpacity key={type} style={[styles.activityButton, saved.activity === type && styles.activeButton, type === 'driving' && styles.driveButton]} onPress={() => changeActivity(type)}>
             <Text style={styles.buttonText}>{LABELS[type]}</Text>
           </TouchableOpacity>
@@ -195,7 +228,7 @@ export default function DrivingTimes({onBack}: {onBack: () => void}) {
         <Text style={styles.hint}>Repaus săptămânal normal: 45 h. Reducerea la minimum 24 h este condiționată de compensare.</Text>
       </View>
 
-      <Text style={styles.disclaimer}>IMPORTANT: evidență manuală orientativă, nu tahograf și nu verificare legală automată. Introdu corect toate activitățile, inclusiv condusul anterior și perioadele de muncă. Respectă tahograful, Regulamentul (CE) 561/2006 și derogările aplicabile cursei tale.</Text>
+      <Text style={styles.disclaimer}>IMPORTANT: GPS-ul estimează deplasarea și oprirea numai cât timp TruckNav primește actualizări de localizare. O oprire nu este automat pauză sau repaus: selectează activitatea corectă. Evidența nu înlocuiește tahograful și nu este document oficial pentru control.</Text>
       <TouchableOpacity style={styles.clearButton} onPress={resetData}><Text style={styles.buttonText}>ȘTERGE EVIDENȚA LOCALĂ</Text></TouchableOpacity>
     </ScrollView>
   );
@@ -209,6 +242,9 @@ const styles = StyleSheet.create({
   backButton: {backgroundColor: '#34495e', padding: 10, borderRadius: 7},
   buttonText: {color: '#fff', fontWeight: 'bold', textAlign: 'center', fontSize: 12},
   date: {color: '#b8c8d6', marginTop: 6, marginBottom: 10, textTransform: 'capitalize'},
+  autoButton: {backgroundColor: '#34495e', padding: 12, borderRadius: 8, marginBottom: 5},
+  autoButtonOn: {backgroundColor: '#1767A5'},
+  gpsStatus: {color: '#8fd4ff', fontSize: 12, textAlign: 'center', marginBottom: 8},
   currentCard: {backgroundColor: '#203448', borderRadius: 12, padding: 18, alignItems: 'center'},
   muted: {color: '#c4d2df', fontSize: 11, fontWeight: 'bold'},
   currentActivity: {color: '#43D17D', fontSize: 21, fontWeight: 'bold', marginTop: 7},
