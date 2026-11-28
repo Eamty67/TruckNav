@@ -67,6 +67,8 @@ export default function App() {
   const watchRef = useRef<number | null>(null);
 
   const [position, setPosition] = useState<Coordinates | null>(null);
+  const [gpsSpeedKmh, setGpsSpeedKmh] = useState<number | null>(null);
+  const [gpsTimestamp, setGpsTimestamp] = useState(0);
   const [mapReady, setMapReady] = useState(false);
   const [destination, setDestination] = useState('');
   const [routeCoords, setRouteCoords] = useState<Coordinates[]>([]);
@@ -149,6 +151,8 @@ export default function App() {
           longitude: location.coords.longitude,
         };
         setPosition(coords);
+        setGpsSpeedKmh(location.coords.speed != null && location.coords.speed >= 0 ? location.coords.speed * 3.6 : 0);
+        setGpsTimestamp(Date.now());
         mapRef.current?.animateToRegion({...coords, latitudeDelta: 0.04, longitudeDelta: 0.04});
       },
       error => {
@@ -159,10 +163,14 @@ export default function App() {
     );
 
     watchRef.current = Geolocation.watchPosition(
-      location => setPosition({
-        latitude: location.coords.latitude,
-        longitude: location.coords.longitude,
-      }),
+      location => {
+        setPosition({
+          latitude: location.coords.latitude,
+          longitude: location.coords.longitude,
+        });
+        setGpsSpeedKmh(location.coords.speed != null && location.coords.speed >= 0 ? location.coords.speed * 3.6 : 0);
+        setGpsTimestamp(Date.now());
+      },
       error => console.log('GPS watch:', error),
       {enableHighAccuracy: true, distanceFilter: 5, interval: 2000, fastestInterval: 1000, maximumAge: 0},
     );
@@ -384,7 +392,7 @@ export default function App() {
       </View>
 
       {showDrivingTimes ? (
-        <DrivingTimes onBack={() => setShowDrivingTimes(false)} />
+        <DrivingTimes onBack={() => setShowDrivingTimes(false)} gpsSpeedKmh={gpsSpeedKmh} gpsTimestamp={gpsTimestamp} />
       ) : showSettings ? (
         <ScrollView style={styles.settings} keyboardShouldPersistTaps="handled">
           <Text style={styles.sectionTitle}>DATE CAMION · RUTARE GRATUITĂ VALHALLA</Text>
