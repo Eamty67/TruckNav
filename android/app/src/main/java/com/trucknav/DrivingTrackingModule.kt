@@ -8,7 +8,6 @@ import android.app.Activity
 import android.net.Uri
 import java.io.File
 import com.facebook.react.bridge.ActivityEventListener
-import androidx.core.content.ContextCompat
 import com.facebook.react.ReactPackage
 import com.facebook.react.bridge.Promise
 import com.facebook.react.bridge.ReactApplicationContext
@@ -64,8 +63,8 @@ class DrivingTrackingModule(private val context: ReactApplicationContext) : Reac
 
   @ReactMethod
   fun start(promise: Promise) {
-    val fine = ContextCompat.checkSelfPermission(context, Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED
-    val coarse = ContextCompat.checkSelfPermission(context, Manifest.permission.ACCESS_COARSE_LOCATION) == PackageManager.PERMISSION_GRANTED
+    val fine = context.checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED
+    val coarse = context.checkSelfPermission(Manifest.permission.ACCESS_COARSE_LOCATION) == PackageManager.PERMISSION_GRANTED
     if (!fine && !coarse) {
       promise.reject("GPS_PERMISSION", "Permisiunea GPS nu este acordată.")
       return
