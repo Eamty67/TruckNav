@@ -1,10 +1,14 @@
-name: Build TruckNav APK
+
+name: Build TruckNav APK #16
 
 on:
+  workflow_dispatch:
   push:
     branches:
       - main
-  workflow_dispatch:
+    paths:
+      - '**'
+      - '.github/workflows/android-apk.yml'
 
 permissions:
   contents: read
@@ -13,7 +17,7 @@ jobs:
   build:
     name: Build Android APK
     runs-on: ubuntu-latest
-    timeout-minutes: 60
+    timeout-minutes: 45
 
     steps:
       - name: Checkout repository
@@ -22,7 +26,7 @@ jobs:
       - name: Set up Node.js
         uses: actions/setup-node@v4
         with:
-          node-version: 22
+          node-version: '22'
           cache: npm
 
       - name: Set up Java 17
@@ -30,33 +34,34 @@ jobs:
         with:
           distribution: temurin
           java-version: '17'
+          cache: gradle
 
       - name: Set up Android SDK
         uses: android-actions/setup-android@v3
+        with:
+          accept-android-sdk-licenses: true
 
-      - name: Install Android SDK packages
+      - name: Install Android SDK 36
         run: |
           sdkmanager --install "platform-tools"
-          sdkmanager --install "platforms;android-37"
-          sdkmanager --install "build-tools;37.0.0"
+          sdkmanager --install "platforms;android-36"
+          sdkmanager --install "build-tools;36.0.0"
           sdkmanager --install "ndk;27.1.12297006"
 
-      - name: Accept Android licenses
-        run: yes | sdkmanager --licenses || true
-
-      - name: Install JavaScript dependencies
+      - name: Install npm dependencies
         run: npm ci
 
-      - name: Build release APK
-        working-directory: android
-        run: |
-          chmod +x gradlew
-          ./gradlew --no-daemon --stacktrace assembleRelease
+      - name: Grant Gradle permissions
+        run: chmod +x android/gradlew
 
-      - name: Upload APK
+      - name: Build TruckNav Release APK
+        working-directory: android
+        run: ./gradlew assembleRelease --no-daemon
+
+      - name: Upload TruckNav APK
         uses: actions/upload-artifact@v4
         with:
-          name: TruckNav-APK
+          name: TruckNav-APK-16
           path: android/app/build/outputs/apk/release/*.apk
           if-no-files-found: error
           retention-days: 14
