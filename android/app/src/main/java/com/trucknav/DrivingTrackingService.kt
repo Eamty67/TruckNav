@@ -16,7 +16,6 @@ import android.os.Bundle
 import android.os.IBinder
 import android.os.Looper
 import android.content.pm.ServiceInfo
-import androidx.core.app.NotificationCompat
 import org.json.JSONArray
 import org.json.JSONObject
 
@@ -50,7 +49,8 @@ class DrivingTrackingService : Service(), LocationListener {
   }
 
   private fun buildNotification(message: String): Notification {
-    return NotificationCompat.Builder(this, "trucknav_driving")
+    val builder = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) Notification.Builder(this, "trucknav_driving") else Notification.Builder(this)
+    return builder
       .setContentTitle("TruckNav · monitorizare condus")
       .setContentText(message)
       .setSmallIcon(android.R.drawable.ic_menu_mylocation)
