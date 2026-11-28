@@ -211,10 +211,6 @@ export default function App() {
     setLoading(true);
     try {
       const target = await geocodeDestination(destination.trim());
-      const heightCm = Math.round(numberOrThrow(truck.height, 'înălțime') * 100);
-      const widthCm = Math.round(numberOrThrow(truck.width, 'lățime') * 100);
-      const lengthCm = Math.round(numberOrThrow(truck.length, 'lungime') * 100);
-      const weightKg = Math.round(numberOrThrow(truck.weight, 'greutate') * 1000);
       const axleCount = Math.round(numberOrThrow(truck.axles, 'număr axe'));
 
       const requestBody = {
@@ -274,9 +270,9 @@ export default function App() {
       if (allPoints.length < 2) throw new Error('Valhalla a returnat un traseu fără geometrie validă.');
 
       setRouteCoords(allPoints);
-      setRouteSummary(`${(totalLength / 1000).toFixed(1)} km · ${Math.round(totalDuration / 60)} min`);
+      setRouteSummary(`${totalLength.toFixed(1)} km · ${Math.round(totalDuration / 60)} min`);
       setRouteInstructions(instructions);
-      setRouteSpeedLimits([]);
+      setRouteSpeedLimits(['Valhalla / OpenStreetMap · datele de viteză pot fi incomplete']);
       setNavigation(true);
       loadSpeedCameras(allPoints);
       mapRef.current?.fitToCoordinates(allPoints, {
@@ -441,7 +437,7 @@ export default function App() {
             </Text>
             {navigation && <Text style={styles.routeSummary}>{routeSummary}</Text>}
             {navigation && routeSpeedLimits.length > 0 && (
-              <Text style={styles.speedInfo}>RUTARE CAMION: Valhalla / OpenStreetMap · limitele de viteză nu sunt validate pe fiecare segment</Text>
+              <Text style={styles.speedInfo}>{routeSpeedLimits[0]}</Text>
             )}
             {navigation && <Text style={styles.cameraInfo}>RADARE FIXE OSM ÎN ZONA TRASEULUI: {speedCameras.length} · date comunitare, pot fi incomplete</Text>}
             <Text style={styles.vignetteInfo}>ROVINIETĂ: verifică valabilitatea înainte de plecare. Aplicația nu verifică automat plata.</Text>
