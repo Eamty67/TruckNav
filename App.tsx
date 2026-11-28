@@ -269,15 +269,26 @@ export default function App() {
       const totalDuration = Number(summary.time || 0);
       if (allPoints.length < 2) throw new Error('Valhalla a returnat un traseu fără geometrie validă.');
 
-      setRouteCoords(allPoints);
+      const validPoints = allPoints.filter(point =>
+        Number.isFinite(point.latitude) &&
+        Number.isFinite(point.longitude) &&
+        point.latitude >= 43 && point.latitude <= 49 &&
+        point.longitude >= 19 && point.longitude <= 31
+      );
+      if (validPoints.length < 2) {
+        throw new Error('Traseul primit nu conține coordonate valide pentru hartă.');
+      }
+      setRouteCoords(validPoints);
       setRouteSummary(`${totalLength.toFixed(1)} km · ${Math.round(totalDuration / 60)} min`);
       setRouteInstructions(instructions);
       setRouteSpeedLimits(['Valhalla / OpenStreetMap · datele de viteză pot fi incomplete']);
       setNavigation(true);
-      loadSpeedCameras(allPoints);
-      mapRef.current?.fitToCoordinates(allPoints, {
-        edgePadding: {top: 100, right: 45, bottom: 210, left: 45},
-        animated: true,
+      loadSpeedCameras(validPoints);
+      requestAnimationFrame(() => {
+        mapRef.current?.fitToCoordinates(validPoints, {
+          edgePadding: {top: 80, right: 55, bottom: 240, left: 55},
+          animated: true,
+        });
       });
     } catch (error: any) {
       Alert.alert('Traseu indisponibil', error?.message || 'A apărut o eroare la calcularea traseului.');
@@ -412,9 +423,34 @@ export default function App() {
             showsMyLocationButton={false}
             loadingEnabled={true}
           >
-            <UrlTile urlTemplate={OSM_TILE_URL} maximumZ={19} tileSize={256} />
+            <UrlTile urlTemplate={OSM_TILE_URL} maximumZ={19} tileSize={256} zIndex={-1} />
             {position && <Marker coordinate={position} title="Poziția camionului" pinColor="blue" />}
-            {routeCoords.length > 0 && <Polyline coordinates={routeCoords} strokeWidth={6} strokeColor="#1976D2" />}
+            {routeCoords.length > 1 && (
+              <>
+                <Polyline
+                  coordinates={routeCoords}
+                  strokeWidth={11}
+                  strokeColor="#FFFFFF"
+                  zIndex={10}
+                  lineCap="round"
+                  lineJoin="round"
+                />
+                <Polyline
+                  coordinates={routeCoords}
+                  strokeWidth={7}
+                  strokeColor="#0066FF"
+                  zIndex={11}
+                  lineCap="round"
+                  lineJoin="round"
+                />
+                <Marker
+                  coordinate={routeCoords[routeCoords.length - 1]}
+                  title="Destinație"
+                  pinColor="green"
+                  zIndex={12}
+                />
+              </>
+            )}
             {speedCameras.map(camera => (
               <Marker key={camera.id} coordinate={{latitude: camera.latitude, longitude: camera.longitude}} title="Cameră radar fixă (OpenStreetMap)" description={camera.maxspeed ? `Limită mapată: ${camera.maxspeed}` : 'Limită de viteză neprecizată'} pinColor="red" />
             ))}
