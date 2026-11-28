@@ -66,6 +66,7 @@ export default function App() {
   const watchRef = useRef<number | null>(null);
 
   const [position, setPosition] = useState<Coordinates | null>(null);
+  const [mapReady, setMapReady] = useState(false);
   const [destination, setDestination] = useState('');
   const [routeCoords, setRouteCoords] = useState<Coordinates[]>([]);
   const [loading, setLoading] = useState(false);
@@ -91,6 +92,18 @@ export default function App() {
       if (watchRef.current !== null) Geolocation.clearWatch(watchRef.current);
     };
   }, []);
+
+  useEffect(() => {
+    if (mapReady && routeCoords.length >= 2) {
+      const timer = setTimeout(() => {
+        mapRef.current?.fitToCoordinates(routeCoords, {
+          edgePadding: {top: 90, right: 45, bottom: 230, left: 45},
+          animated: true,
+        });
+      }, 350);
+      return () => clearTimeout(timer);
+    }
+  }, [mapReady, routeCoords]);
 
   async function loadSettings() {
     try {
@@ -136,8 +149,11 @@ export default function App() {
         setPosition(coords);
         mapRef.current?.animateToRegion({...coords, latitudeDelta: 0.04, longitudeDelta: 0.04});
       },
-      error => Alert.alert('GPS', error.message),
-      {enableHighAccuracy: true, timeout: 20000, maximumAge: 5000},
+      error => {
+        console.log('GPS current position:', error);
+        Alert.alert('Poziție camion indisponibilă', 'Activează Localizarea/GPS în telefon și permite accesul TruckNav la locație. Apoi apasă din nou butonul GPS.');
+      },
+      {enableHighAccuracy: true, timeout: 30000, maximumAge: 0},
     );
 
     watchRef.current = Geolocation.watchPosition(
@@ -146,7 +162,7 @@ export default function App() {
         longitude: location.coords.longitude,
       }),
       error => console.log('GPS watch:', error),
-      {enableHighAccuracy: true, distanceFilter: 10, interval: 3000, fastestInterval: 2000},
+      {enableHighAccuracy: true, distanceFilter: 5, interval: 2000, fastestInterval: 1000, maximumAge: 0},
     );
   }
 
@@ -419,12 +435,19 @@ export default function App() {
             style={styles.map}
             mapType="none"
             initialRegion={INITIAL_REGION}
-            showsUserLocation={!!position}
+            onMapReady={() => setMapReady(true)}
+            showsUserLocation={false}
             showsMyLocationButton={false}
             loadingEnabled={true}
           >
             <UrlTile urlTemplate={OSM_TILE_URL} maximumZ={19} tileSize={256} zIndex={-1} />
-            {position && <Marker coordinate={position} title="Poziția camionului" pinColor="blue" />}
+            {position && (
+              <Marker coordinate={position} title="CAMIONUL MEU · POZIȚIE GPS" description="Poziția actuală a camionului" anchor={{x: 0.5, y: 0.5}} zIndex={1000}>
+                <View style={styles.truckMarker}>
+                  <Text style={styles.truckMarkerText}>🚛</Text>
+                </View>
+              </Marker>
+            )}
             {routeCoords.length > 1 && (
               <>
                 <Polyline
@@ -515,6 +538,8 @@ const styles = StyleSheet.create({
   favoriteText: {color: '#fff', fontSize: 12},
   favoriteRemove: {color: '#ffaaaa', fontSize: 18, paddingHorizontal: 5},
   map: {flex: 1},
+  truckMarker: {backgroundColor: '#FFFFFF', borderColor: '#075BFF', borderWidth: 2, borderRadius: 22, width: 46, height: 46, alignItems: 'center', justifyContent: 'center', elevation: 8},
+  truckMarkerText: {fontSize: 27},
   attribution: {position: 'absolute', left: 7, bottom: 166, backgroundColor: 'rgba(255,255,255,0.8)', paddingHorizontal: 5, paddingVertical: 2, borderRadius: 3},
   attributionText: {fontSize: 9, color: '#222'},
   gpsButtonContainer: {position: 'absolute', right: 14, top: 125},
