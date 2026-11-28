@@ -7,6 +7,7 @@ import {
 import MapView, {Marker, Polyline, UrlTile} from 'react-native-maps';
 import Geolocation from '@react-native-community/geolocation';
 import AsyncStorage from '@react-native-async-storage/async-storage';
+import DrivingTimes from './DrivingTimes';
 
 type Coordinates = {latitude: number; longitude: number};
 type TruckSettings = {
@@ -72,6 +73,7 @@ export default function App() {
   const [loading, setLoading] = useState(false);
   const [navigation, setNavigation] = useState(false);
   const [showSettings, setShowSettings] = useState(false);
+  const [showDrivingTimes, setShowDrivingTimes] = useState(false);
   const [routeSummary, setRouteSummary] = useState('');
   const [routeInstructions, setRouteInstructions] = useState<string[]>([]);
   const [speedCameras, setSpeedCameras] = useState<SpeedCamera[]>([]);
@@ -371,12 +373,19 @@ export default function App() {
     <View style={styles.container}>
       <View style={styles.header}>
         <Text style={styles.headerTitle}>TRUCK NAV ROMÂNIA</Text>
-        <TouchableOpacity style={styles.settingsButton} onPress={() => setShowSettings(!showSettings)}>
-          <Text style={styles.buttonText}>⚙ SETĂRI</Text>
-        </TouchableOpacity>
+        <View style={{flexDirection: 'row', gap: 7}}>
+          <TouchableOpacity style={styles.settingsButton} onPress={() => {setShowDrivingTimes(!showDrivingTimes); setShowSettings(false);}}>
+            <Text style={styles.buttonText}>⏱ TIMPI</Text>
+          </TouchableOpacity>
+          {!showDrivingTimes && <TouchableOpacity style={styles.settingsButton} onPress={() => setShowSettings(!showSettings)}>
+            <Text style={styles.buttonText}>⚙ SETĂRI</Text>
+          </TouchableOpacity>}
+        </View>
       </View>
 
-      {showSettings ? (
+      {showDrivingTimes ? (
+        <DrivingTimes onBack={() => setShowDrivingTimes(false)} />
+      ) : showSettings ? (
         <ScrollView style={styles.settings} keyboardShouldPersistTaps="handled">
           <Text style={styles.sectionTitle}>DATE CAMION · RUTARE GRATUITĂ VALHALLA</Text>
           <Text style={styles.helpText}>Fără cheie API și fără card. Traseele folosesc datele OpenStreetMap; restricțiile pot fi incomplete și trebuie verificate cu indicatoarele rutiere.</Text>
