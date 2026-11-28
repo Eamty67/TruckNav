@@ -157,6 +157,7 @@ export default function DrivingTimes({onBack, gpsSpeedKmh, gpsTimestamp}: {onBac
     };
     setSaved(updated);
     setNow(end);
+    NativeModules.DrivingTracking?.setActivity(next).catch((e: any) => console.log('Sincronizare activitate GPS:', e));
     if (next === 'driving') {
       if (drivingSinceBreak >= 4.5 * 3600000) {
         Alert.alert('Pauză obligatorie', 'Ai ajuns la 4 ore și 30 de minute de condus. Ia pauza obligatorie înainte să continui.');
