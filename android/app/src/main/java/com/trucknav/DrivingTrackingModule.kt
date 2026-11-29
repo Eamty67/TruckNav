@@ -6,7 +6,8 @@ import android.content.pm.PackageManager
 import android.os.Build
 import android.app.Activity
 import android.net.Uri
-import java.io.File\nimport android.speech.tts.TextToSpeech\nimport java.util.Locale
+import java.io.File
+import android.speech.tts.TextToSpeech\nimport java.util.Locale
 import com.facebook.react.bridge.ActivityEventListener
 import com.facebook.react.ReactPackage
 import com.facebook.react.bridge.Promise
@@ -19,8 +20,53 @@ import com.facebook.react.bridge.NativeModule
 class DrivingTrackingModule(private val context: ReactApplicationContext) : ReactContextBaseJavaModule(context), ActivityEventListener {
   private var dddPromise: Promise? = null
   private val pickerRequestCode = 7103
+  private var textToSpeech: TextToSpeech? = null
+  private var ttsReady = false
+  private val pendingSpeech = mutableListOf<String>()
 
-  init { context.addActivityEventListener(this) }
+  init {
+    context.addActivityEventListener(this)
+    textToSpeech = TextToSpeech(context) { status ->
+      if (status == TextToSpeech.SUCCESS) {
+        val engine = textToSpeech
+        val result = engine?.setLanguage(Locale("ro", "RO"))
+        ttsReady = result != TextToSpeech.LANG_MISSING_DATA &&
+          result != TextToSpeech.LANG_NOT_SUPPORTED
+        if (!ttsReady) {
+          engine?.language = Locale.getDefault()
+          ttsReady = true
+        }
+        if (ttsReady) {
+          pendingSpeech.toList().forEach { speakNow(it) }
+          pendingSpeech.clear()
+        }
+      }
+    }
+  }
+
+  private fun speakNow(message: String) {
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP) {
+      textToSpeech?.speak(message, TextToSpeech.QUEUE_ADD, null, "trucknav-${System.currentTimeMillis()}")
+    } else {
+      @Suppress("DEPRECATION")
+      textToSpeech?.speak(message, TextToSpeech.QUEUE_ADD, null)
+    }
+  }
+
+  @ReactMethod
+  fun speak(message: String, promise: Promise) {
+    val clean = message.trim()
+    if (clean.isEmpty()) {
+      promise.reject("TTS_EMPTY", "Mesajul vocal este gol.")
+      return
+    }
+    if (ttsReady) {
+      speakNow(clean)
+    } else {
+      pendingSpeech.add(clean)
+    }
+    promise.resolve(true)
+  }
 
   override fun onActivityResult(activity: Activity, requestCode: Int, resultCode: Int, data: Intent?) {
     if (requestCode != pickerRequestCode) return
