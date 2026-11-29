@@ -19,3 +19,17 @@ buildscript {
 }
 
 apply plugin: "com.facebook.react.rootproject"
+
+
+// Enable BuildConfig for Android library modules that require generated BuildConfig classes.
+subprojects {
+    afterEvaluate { project ->
+        if (project.plugins.hasPlugin("com.android.library")) {
+            project.android {
+                buildFeatures {
+                    buildConfig = true
+                }
+            }
+        }
+    }
+}
