@@ -98,6 +98,15 @@ export default function App() {
   }, []);
 
   useEffect(() => {
+    if (mapReady && position && routeCoords.length < 2) {
+      mapRef.current?.animateToRegion(
+        {...position, latitudeDelta: 0.06, longitudeDelta: 0.06},
+        500,
+      );
+    }
+  }, [mapReady, position, routeCoords.length]);
+
+  useEffect(() => {
     if (mapReady && routeCoords.length >= 2) {
       const timer = setTimeout(() => {
         mapRef.current?.fitToCoordinates(routeCoords, {
@@ -463,7 +472,11 @@ export default function App() {
             showsMyLocationButton={false}
             loadingEnabled={true}
           >
-            <UrlTile urlTemplate={OSM_TILE_URL} maximumZ={19} tileSize={256} zIndex={-1} />
+            <UrlTile
+              urlTemplate={OSM_TILE_URL}
+              maximumZ={19}
+              tileSize={256}
+            />
             {position && (
               <Marker coordinate={position} title="CAMIONUL MEU · POZIȚIE GPS" description="Poziția actuală a camionului" anchor={{x: 0.5, y: 0.5}} zIndex={1000}>
                 <View style={styles.truckMarker}>
