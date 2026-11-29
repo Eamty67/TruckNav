@@ -485,8 +485,6 @@ export default function App() {
             setSupportMultipleWindows={false}
             allowFileAccess
           />
-</MapView>
-
           <View style={styles.attribution}>
             <Text style={styles.attributionText}>© OpenStreetMap contributors</Text>
           </View>
