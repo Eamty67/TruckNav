@@ -44,7 +44,7 @@ export default function DrivingTimes({onBack, gpsSpeedKmh, gpsTimestamp}: {onBac
   const [now, setNow] = useState(Date.now());
   const [dddMessage, setDddMessage] = useState('Niciun fișier de card importat.');
   const [dddBusy, setDddBusy] = useState(false);
-  const [autoGps, setAutoGps] = useState(true);
+  const [recordingMode, setRecordingMode] = useState<'automatic' | 'manual'>('automatic');
   const [gpsMessage, setGpsMessage] = useState('Aștept date GPS...');
   const stationarySince = React.useRef<number | null>(null);
   const lastAutoChange = React.useRef<number>(0);
@@ -53,6 +53,12 @@ export default function DrivingTimes({onBack, gpsSpeedKmh, gpsTimestamp}: {onBac
     let alive = true;
     AsyncStorage.getItem(STORAGE_KEY).then(raw => {
       if (!alive) return;
+      const storedMode = await AsyncStorage.getItem('trucknav_recording_mode');
+      const mode = storedMode === 'manual' ? 'manual' : 'automatic';
+      if (alive) {
+        setRecordingMode(mode);
+        NativeModules.DrivingTracking?.setRecordingMode(mode).catch((e: any) => console.log('Mod înregistrare:', e));
+      }
       if (raw) {
         try {
           const parsed = JSON.parse(raw) as SavedState;
@@ -107,7 +113,7 @@ export default function DrivingTimes({onBack, gpsSpeedKmh, gpsTimestamp}: {onBac
   // GPS: peste 8 km/h = deplasare; sub 3 km/h timp de 3 minute = oprire.
   // Oprirea rămâne neclasificată până când șoferul alege pauză, repaus sau muncă.
   useEffect(() => {
-    if (!loaded || !autoGps || !gpsTimestamp || now - gpsTimestamp > 30000) return;
+    if (!loaded || recordingMode !== 'automatic' || !gpsTimestamp || now - gpsTimestamp > 30000) return;
     if (gpsSpeedKmh !== null && Number.isFinite(gpsSpeedKmh) && gpsSpeedKmh >= 8) {
       stationarySince.current = null;
       setGpsMessage(`GPS activ · ${gpsSpeedKmh.toFixed(0)} km/h`);
@@ -119,7 +125,7 @@ export default function DrivingTimes({onBack, gpsSpeedKmh, gpsTimestamp}: {onBac
       stationarySince.current = null;
       setGpsMessage('GPS activ · viteză neconcludentă');
     }
-  }, [gpsSpeedKmh, gpsTimestamp, autoGps, loaded, saved.activity, now]);
+  }, [gpsSpeedKmh, gpsTimestamp, recordingMode, loaded, saved.activity, now]);
 
 
   const currentElapsed = Math.max(0, now - saved.startedAt);
@@ -169,6 +175,18 @@ export default function DrivingTimes({onBack, gpsSpeedKmh, gpsTimestamp}: {onBac
   const dailyRemaining = Math.max(0, 9 * 3600000 - dailyDriving);
   const weeklyRemaining = Math.max(0, 56 * 3600000 - thisWeek);
   const fortnightRemaining = Math.max(0, 90 * 3600000 - twoWeekTotal);
+
+  async function changeRecordingMode(next: 'automatic' | 'manual') {
+    setRecordingMode(next);
+    stationarySince.current = null;
+    setGpsMessage(next === 'automatic' ? 'Detectarea automată prin GPS este activă.' : 'Mod manual: alege tu fiecare activitate.');
+    try {
+      await AsyncStorage.setItem('trucknav_recording_mode', next);
+      await NativeModules.DrivingTracking?.setRecordingMode(next);
+    } catch (e) {
+      Alert.alert('Setare nesalvată', 'Modul de înregistrare nu a putut fi salvat.');
+    }
+  }
 
   function changeActivity(next: Activity) {
     if (!loaded || next === saved.activity) return;
@@ -224,8 +242,12 @@ export default function DrivingTimes({onBack, gpsSpeedKmh, gpsTimestamp}: {onBac
         <TouchableOpacity style={styles.backButton} onPress={onBack}><Text style={styles.buttonText}>ÎNAPOI</Text></TouchableOpacity>
       </View>
       <Text style={styles.date}>{todayLabel}</Text>
-      <TouchableOpacity style={[styles.autoButton, autoGps && styles.autoButtonOn]} onPress={() => {setAutoGps(v => !v); stationarySince.current = null;}}><Text style={styles.buttonText}>{autoGps ? '● DETECTARE GPS ACTIVĂ' : '○ PORNEȘTE DETECTAREA GPS'}</Text></TouchableOpacity>
-      <Text style={styles.gpsStatus}>{autoGps ? gpsMessage : 'Detectarea automată este oprită'}</Text>
+      <Text style={styles.section}>MOD DE ÎNREGISTRARE</Text>
+      <View style={styles.modeRow}>
+        <TouchableOpacity style={[styles.modeButton, recordingMode === 'automatic' && styles.modeSelected]} onPress={() => changeRecordingMode('automatic')}><Text style={styles.buttonText}>AUTOMAT GPS</Text></TouchableOpacity>
+        <TouchableOpacity style={[styles.modeButton, recordingMode === 'manual' && styles.modeSelected]} onPress={() => changeRecordingMode('manual')}><Text style={styles.buttonText}>MANUAL</Text></TouchableOpacity>
+      </View>
+      <Text style={styles.gpsStatus}>{recordingMode === 'automatic' ? gpsMessage : 'Mod manual activ · apasă activitatea de mai jos când se schimbă.'}</Text>
       <View style={styles.currentCard}>
         <Text style={styles.muted}>ACTIVITATE CURENTĂ</Text>
         <Text style={styles.currentActivity}>{LABELS[saved.activity]}</Text>
@@ -290,8 +312,9 @@ const styles = StyleSheet.create({
   backButton: {backgroundColor: '#34495e', padding: 10, borderRadius: 7},
   buttonText: {color: '#fff', fontWeight: 'bold', textAlign: 'center', fontSize: 12},
   date: {color: '#b8c8d6', marginTop: 6, marginBottom: 10, textTransform: 'capitalize'},
-  autoButton: {backgroundColor: '#34495e', padding: 12, borderRadius: 8, marginBottom: 5},
-  autoButtonOn: {backgroundColor: '#1767A5'},
+  modeRow: {flexDirection: 'row', gap: 8, marginBottom: 5},
+  modeButton: {flex: 1, backgroundColor: '#34495e', padding: 13, borderRadius: 8},
+  modeSelected: {backgroundColor: '#1767A5', borderWidth: 2, borderColor: '#43D17D'},
   gpsStatus: {color: '#8fd4ff', fontSize: 12, textAlign: 'center', marginBottom: 8},
   importButton: {backgroundColor: '#1767A5', padding: 13, borderRadius: 8},
   currentCard: {backgroundColor: '#203448', borderRadius: 12, padding: 18, alignItems: 'center'},
