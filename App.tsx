@@ -547,8 +547,7 @@ export default function App() {
             <Text style={styles.status}>{navigation ? 'TRASEU CAMION CALCULAT' : 'HARTĂ OSM · GPS'}</Text>
             <Text style={styles.truckInfo}>
               CAMION: {truck.height} m / {truck.width} m / {truck.length} m
-              {'
-'}GREUTATE: {truck.weight} t | AXE: {truck.axles}
+              {'\n'}GREUTATE: {truck.weight} t | AXE: {truck.axles}
             </Text>
             {navigation && <Text style={styles.routeSummary}>{routeSummary}</Text>}
             {navigation && routeSpeedLimits.length > 0 && (
