@@ -20,15 +20,13 @@ buildscript {
 
 apply plugin: "com.facebook.react.rootproject"
 
-
-// Enable BuildConfig for Android library modules that require generated BuildConfig classes.
+// Enable BuildConfig when each Android library plugin is applied.
+// Avoid afterEvaluate: Gradle 9 can evaluate subprojects before this callback runs.
 subprojects {
-    afterEvaluate { project ->
-        if (project.plugins.hasPlugin("com.android.library")) {
-            project.android {
-                buildFeatures {
-                    buildConfig = true
-                }
+    plugins.withId("com.android.library") {
+        android {
+            buildFeatures {
+                buildConfig = true
             }
         }
     }
