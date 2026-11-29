@@ -18,10 +18,6 @@
         android:usesCleartextTraffic="${usesCleartextTraffic}"
         android:supportsRtl="true">
 
-        <meta-data
-            android:name="com.google.android.geo.API_KEY"
-            android:value="INTRODU_AICI_CHEIA_TA_GOOGLE_MAPS" />
-
         <activity
             android:name=".MainActivity"
             android:label="@string/app_name"
