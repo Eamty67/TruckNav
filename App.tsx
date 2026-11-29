@@ -118,6 +118,7 @@ export default function App() {
   const [routeCoords, setRouteCoords] = useState<Coordinates[]>([]);
   const [loading, setLoading] = useState(false);
   const [navigation, setNavigation] = useState(false);
+  const [soundEnabled, setSoundEnabled] = useState(true);
   const [showSettings, setShowSettings] = useState(false);
   const [showDrivingTimes, setShowDrivingTimes] = useState(false);
   const [routeSummary, setRouteSummary] = useState('');
@@ -156,13 +157,15 @@ export default function App() {
 
   async function loadSettings() {
     try {
-      const [savedTruck, savedPlaces] = await Promise.all([
+      const [savedTruck, savedPlaces, savedSound] = await Promise.all([
         AsyncStorage.getItem('truck_settings'),
         AsyncStorage.getItem('saved_destinations'),
+        AsyncStorage.getItem('sound_enabled'),
       ]);
       await AsyncStorage.removeItem('here_api_key');
       if (savedTruck) setTruck({...truck, ...JSON.parse(savedTruck)});
       if (savedPlaces) setSavedDestinations(JSON.parse(savedPlaces));
+      if (savedSound !== null) setSoundEnabled(savedSound === 'true');
     } catch (error) {
       console.log('Eroare la încărcarea setărilor:', error);
     }
@@ -171,6 +174,7 @@ export default function App() {
   async function saveSettings() {
     try {
       await AsyncStorage.setItem('truck_settings', JSON.stringify(truck));
+      await AsyncStorage.setItem('sound_enabled', String(soundEnabled));
       Alert.alert('Succes', 'Setările camionului au fost salvate. Rutarea gratuită nu necesită cheie API.');
       setShowSettings(false);
     } catch (error) {
@@ -225,6 +229,33 @@ export default function App() {
       {enableHighAccuracy: true, distanceFilter: 5, interval: 2000, fastestInterval: 1000, maximumAge: 0},
     );
   }
+
+  useEffect(() => {
+    if (!navigation || !soundEnabled || !position || (gpsSpeedKmh ?? 0) < 5) return;
+    const candidates = [
+      ...speedCameras.map(item => ({
+        id: 'camera-' + item.id,
+        coords: item,
+        message: item.maxspeed ? 'Atenție, radar fix. Limită ' + item.maxspeed + '.' : 'Atenție, radar fix în apropiere.',
+      })),
+      ...roadFeatures.map(item => ({
+        id: 'feature-' + item.id,
+        coords: item,
+        message: item.kind === 'semafor' ? 'Atenție, semafor în apropiere.' : 'Atenție, ' + item.label + '.',
+      })),
+    ];
+    for (const item of candidates) {
+      if (alertedRoadItemsRef.current.has(item.id)) continue;
+      if (distanceMeters(position, item.coords) <= 400) {
+        alertedRoadItemsRef.current.add(item.id);
+        const speech = NativeModules.DrivingTracking?.speak;
+        if (typeof speech === 'function') {
+          Promise.resolve(speech(item.message)).catch((error: any) => console.log('Anunț vocal indisponibil:', error));
+        }
+        break;
+      }
+    }
+  }, [navigation, soundEnabled, position, gpsSpeedKmh, speedCameras, roadFeatures]);
 
   async function geocodeDestination(query: string): Promise<Coordinates> {
     const url = `${NOMINATIM_URL}?format=jsonv2&limit=1&countrycodes=ro&q=${encodeURIComponent(query)}`;
@@ -388,6 +419,7 @@ export default function App() {
       setRouteSummary(`${totalLength.toFixed(1)} km · ${Math.round(totalDuration / 60)} min`);
       setRouteInstructions(instructions);
       setRouteSpeedLimits(['Valhalla / OpenStreetMap · datele de viteză pot fi incomplete']);
+      alertedRoadItemsRef.current.clear();
       setNavigation(true);
       loadSpeedCameras(validPoints);
     } catch (error: any) {
@@ -424,6 +456,7 @@ export default function App() {
 
   function stopNavigation() {
     setNavigation(false);
+    alertedRoadItemsRef.current.clear();
     setRouteCoords([]);
     setRouteSummary('');
     setRouteInstructions([]);
@@ -469,6 +502,16 @@ export default function App() {
         <DrivingTimes onBack={() => setShowDrivingTimes(false)} gpsSpeedKmh={gpsSpeedKmh} gpsTimestamp={gpsTimestamp} />
       ) : showSettings ? (
         <ScrollView style={styles.settings} keyboardShouldPersistTaps="handled">
+          <Text style={styles.sectionTitle}>SUNET ȘI AVERTIZĂRI VOCALE</Text>
+          <TouchableOpacity
+            style={[styles.soundToggle, soundEnabled ? styles.soundOn : styles.soundOff]}
+            onPress={() => setSoundEnabled(value => !value)}
+            accessibilityRole="switch"
+            accessibilityState={{checked: soundEnabled}}
+          >
+            <Text style={styles.buttonText}>{soundEnabled ? '🔊 SUNET PORNIT · APASĂ PENTRU OPRIRE' : '🔇 SUNET OPRIT · APASĂ PENTRU PORNIRE'}</Text>
+          </TouchableOpacity>
+          <Text style={styles.helpText}>Alege manual dacă dorești avertizări vocale pentru radare, semafoare și indicatoare. Apasă „SALVEAZĂ SETĂRILE” pentru memorare.</Text>
           <Text style={styles.sectionTitle}>DATE CAMION · RUTARE GRATUITĂ VALHALLA</Text>
           <Text style={styles.helpText}>Fără cheie API și fără card. Traseele folosesc datele OpenStreetMap; restricțiile pot fi incomplete și trebuie verificate cu indicatoarele rutiere.</Text>
           {truckFields.map(({field, label, suffix}) => (
@@ -610,6 +653,9 @@ const styles = StyleSheet.create({
   redButton: {backgroundColor: '#B83232', padding: 12, borderRadius: 8, marginTop: 6},
   settings: {padding: 15},
   sectionTitle: {color: '#43D17D', fontWeight: 'bold', fontSize: 16, marginTop: 15, marginBottom: 10},
+  soundToggle: {padding: 14, borderRadius: 8, marginBottom: 8},
+  soundOn: {backgroundColor: '#16864A'},
+  soundOff: {backgroundColor: '#B83232'},
   helpText: {color: '#d5e0e8', fontSize: 12, lineHeight: 18, marginBottom: 10},
   label: {color: '#fff', marginBottom: 5},
   input: {backgroundColor: '#fff', color: '#111', borderRadius: 7, paddingHorizontal: 12, marginBottom: 10, height: 46},
