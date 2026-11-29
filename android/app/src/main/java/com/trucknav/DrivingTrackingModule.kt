@@ -6,7 +6,7 @@ import android.content.pm.PackageManager
 import android.os.Build
 import android.app.Activity
 import android.net.Uri
-import java.io.File
+import java.io.File\nimport android.speech.tts.TextToSpeech\nimport java.util.Locale
 import com.facebook.react.bridge.ActivityEventListener
 import com.facebook.react.ReactPackage
 import com.facebook.react.bridge.Promise
