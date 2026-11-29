@@ -140,7 +140,7 @@ class DrivingTrackingService : Service(), LocationListener {
     }
     if (intent?.action == "SET_ACTIVITY") {
       val next = intent.getStringExtra("activity")
-      if (next in listOf("driving", "break", "rest", "work", "stop")) switchActivity(next!!, System.currentTimeMillis())
+      if (next in listOf("driving", "break", "rest", "daily_rest", "weekly_rest", "work", "stop")) switchActivity(next!!, System.currentTimeMillis())
     }
     return START_STICKY
   }
