@@ -79,14 +79,17 @@ class DrivingTrackingService : Service(), LocationListener {
     val speed = if (location.hasSpeed()) location.speed * 3.6 else 0.0
     lastSpeed = speed
     val now = System.currentTimeMillis()
-    if (speed >= 8.0) {
-      stoppedSince = 0L
-      switchActivity("driving", now)
-    } else if (speed < 3.0) {
-      if (stoppedSince == 0L) stoppedSince = now
-      if (now - stoppedSince >= 180000L) switchActivity("stop", now)
-    } else {
-      stoppedSince = 0L
+    val recordingMode = prefs.getString("recording_mode", "automatic") ?: "automatic"
+    if (recordingMode == "automatic") {
+      if (speed >= 8.0) {
+        stoppedSince = 0L
+        switchActivity("driving", now)
+      } else if (speed < 3.0) {
+        if (stoppedSince == 0L) stoppedSince = now
+        if (now - stoppedSince >= 180000L) switchActivity("stop", now)
+      } else {
+        stoppedSince = 0L
+      }
     }
     prefs.edit()
       .putString("activity", activity)
@@ -96,7 +99,11 @@ class DrivingTrackingService : Service(), LocationListener {
       .putString("last_error", "")
       .apply()
     val manager = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
-    manager.notify(7102, buildNotification(if (activity == "driving") "Condus · %.0f km/h".format(speed) else "Oprire detectată · clasifică activitatea"))
+    manager.notify(7102, buildNotification(
+      if (recordingMode == "manual") "Mod manual · %.0f km/h".format(speed)
+      else if (activity == "driving") "Condus · %.0f km/h".format(speed)
+      else "Oprire detectată · clasifică activitatea"
+    ))
   }
 
   private fun switchActivity(next: String, now: Long) {
@@ -121,6 +128,15 @@ class DrivingTrackingService : Service(), LocationListener {
       stopForeground(STOP_FOREGROUND_REMOVE)
       stopSelf()
       return START_NOT_STICKY
+    }
+    if (intent?.action == "SET_RECORDING_MODE") {
+      val mode = intent.getStringExtra("recording_mode")
+      if (mode == "automatic" || mode == "manual") {
+        prefs.edit().putString("recording_mode", mode).apply()
+        stoppedSince = 0L
+        val manager = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+        manager.notify(7102, buildNotification(if (mode == "automatic") "Detectare automată GPS activă" else "Mod manual · activitate aleasă de șofer"))
+      }
     }
     if (intent?.action == "SET_ACTIVITY") {
       val next = intent.getStringExtra("activity")
