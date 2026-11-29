@@ -1,4 +1,4 @@
-import React, {useEffect, useRef, useState} from 'react';
+// TruckNav: avertizari vocale de proximitate in limba romana.\nimport React, {useEffect, useRef, useState} from 'react';
 import {
   View, Text, TextInput, TouchableOpacity, StyleSheet,
   Alert, ScrollView, Keyboard, Linking, ActivityIndicator,
