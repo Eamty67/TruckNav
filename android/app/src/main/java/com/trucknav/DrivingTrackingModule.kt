@@ -126,6 +126,27 @@ class DrivingTrackingModule(private val context: ReactApplicationContext) : Reac
   }
 
   @ReactMethod
+  fun setRecordingMode(mode: String, promise: Promise) {
+    if (mode !in listOf("automatic", "manual")) {
+      promise.reject("MODE_INVALID", "Mod de înregistrare invalid.")
+      return
+    }
+    try {
+      context.getSharedPreferences("trucknav_auto_tracking", 0).edit()
+        .putString("recording_mode", mode)
+        .apply()
+      val intent = Intent(context, DrivingTrackingService::class.java).apply {
+        action = "SET_RECORDING_MODE"
+        putExtra("recording_mode", mode)
+      }
+      if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) context.startForegroundService(intent) else context.startService(intent)
+      promise.resolve(true)
+    } catch (e: Exception) {
+      promise.reject("MODE_SET", e)
+    }
+  }
+
+  @ReactMethod
   fun setActivity(activity: String, promise: Promise) {
     if (activity !in listOf("driving", "break", "rest", "work", "stop")) { promise.reject("ACTIVITY_INVALID", "Activitate invalidă."); return }
     try {
