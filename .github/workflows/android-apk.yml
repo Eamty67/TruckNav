@@ -1,4 +1,4 @@
-name: Build TruckNav APK #18
+name: Build TruckNav APK #19
 
 on:
   workflow_dispatch:
