@@ -21,6 +21,10 @@ android {
 
     namespace "com.trucknav"
 
+    buildFeatures {
+        buildConfig true
+    }
+
     defaultConfig {
         applicationId "com.trucknav"
         minSdkVersion rootProject.ext.minSdkVersion
