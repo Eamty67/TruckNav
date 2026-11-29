@@ -21,6 +21,16 @@ type SavedDestination = {id: string; name: string};
 type SpeedCamera = {id: string; latitude: number; longitude: number; maxspeed?: string};
 type RoadFeature = {id: string; latitude: number; longitude: number; kind: string; label: string; icon: string};
 
+function distanceMeters(a: Coordinates, b: Coordinates): number {
+  const rad = (value: number) => value * Math.PI / 180;
+  const dLat = rad(b.latitude - a.latitude);
+  const dLon = rad(b.longitude - a.longitude);
+  const lat1 = rad(a.latitude);
+  const lat2 = rad(b.latitude);
+  const h = Math.sin(dLat / 2) ** 2 + Math.cos(lat1) * Math.cos(lat2) * Math.sin(dLon / 2) ** 2;
+  return 6371000 * 2 * Math.atan2(Math.sqrt(h), Math.sqrt(1 - h));
+}
+
 const INITIAL_REGION = {
   latitude: 44.4268,
   longitude: 26.1025,
@@ -96,7 +106,7 @@ function numberOrThrow(value: string, label: string): number {
 
 export default function App() {
   const mapRef = useRef<WebView>(null);
-  const watchRef = useRef<number | null>(null);
+  const watchRef = useRef<number | null>(null);\n  const alertedRoadItemsRef = useRef<Set<string>>(new Set());
 
   const [position, setPosition] = useState<Coordinates | null>(null);
   const [gpsSpeedKmh, setGpsSpeedKmh] = useState<number | null>(null);
