@@ -135,7 +135,8 @@ export default function App() {
     const payload = {
       position,
       route: routeCoords,
-      cameras: speedCameras,\n      roadFeatures,
+      cameras: speedCameras,
+      roadFeatures,
     };
     const script = 'window.updateTruckMap(' + JSON.stringify(payload).replace(/</g, '\\u003c') + '); true;';
     mapRef.current?.injectJavaScript(script);
