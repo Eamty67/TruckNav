@@ -1,4 +1,5 @@
-// TruckNav: avertizari vocale de proximitate in limba romana.\nimport React, {useEffect, useRef, useState} from 'react';
+// TruckNav: avertizari vocale de proximitate in limba romana.
+import React, {useEffect, useRef, useState} from 'react';
 import {
   View, Text, TextInput, TouchableOpacity, StyleSheet,
   Alert, ScrollView, Keyboard, Linking, ActivityIndicator,
@@ -106,7 +107,8 @@ function numberOrThrow(value: string, label: string): number {
 
 export default function App() {
   const mapRef = useRef<WebView>(null);
-  const watchRef = useRef<number | null>(null);\n  const alertedRoadItemsRef = useRef<Set<string>>(new Set());
+  const watchRef = useRef<number | null>(null);
+  const alertedRoadItemsRef = useRef<Set<string>>(new Set());
 
   const [position, setPosition] = useState<Coordinates | null>(null);
   const [gpsSpeedKmh, setGpsSpeedKmh] = useState<number | null>(null);
@@ -545,7 +547,8 @@ export default function App() {
             <Text style={styles.status}>{navigation ? 'TRASEU CAMION CALCULAT' : 'HARTĂ OSM · GPS'}</Text>
             <Text style={styles.truckInfo}>
               CAMION: {truck.height} m / {truck.width} m / {truck.length} m
-              {'\n'}GREUTATE: {truck.weight} t | AXE: {truck.axles}
+              {'
+'}GREUTATE: {truck.weight} t | AXE: {truck.axles}
             </Text>
             {navigation && <Text style={styles.routeSummary}>{routeSummary}</Text>}
             {navigation && routeSpeedLimits.length > 0 && (
