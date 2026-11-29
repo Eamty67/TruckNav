@@ -2,7 +2,7 @@ import React, {useEffect, useMemo, useState} from 'react';
 import {View, Text, TouchableOpacity, ScrollView, StyleSheet, Alert, NativeModules} from 'react-native';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 
-type Activity = 'driving' | 'break' | 'rest' | 'work' | 'stop';
+type Activity = 'driving' | 'break' | 'rest' | 'daily_rest' | 'weekly_rest' | 'work' | 'stop';
 type Entry = {type: Activity; start: number; end: number};
 type SavedState = {activity: Activity; startedAt: number; entries: Entry[]};
 
@@ -12,7 +12,9 @@ const LABELS: Record<Activity, string> = {
   driving: 'CONDUS',
   break: 'PAUZĂ',
   rest: 'REPAUS',
-  work: 'ALTĂ MUNCĂ',
+  daily_rest: 'PAUZĂ ZILNICĂ',
+  weekly_rest: 'PAUZĂ SĂPTĂMÂNALĂ',
+  work: 'CIOCANELE · ALTĂ MUNCĂ',
   stop: 'OPRIRE NECLASIFICATĂ',
 };
 
@@ -45,32 +47,33 @@ export default function DrivingTimes({onBack, gpsSpeedKmh, gpsTimestamp}: {onBac
   const [dddMessage, setDddMessage] = useState('Niciun fișier de card importat.');
   const [dddBusy, setDddBusy] = useState(false);
   const [recordingMode, setRecordingMode] = useState<'automatic' | 'manual'>('automatic');
+  const [cardOptionsVisible, setCardOptionsVisible] = useState(false);
   const [gpsMessage, setGpsMessage] = useState('Aștept date GPS...');
   const stationarySince = React.useRef<number | null>(null);
   const lastAutoChange = React.useRef<number>(0);
 
   useEffect(() => {
     let alive = true;
-    AsyncStorage.getItem(STORAGE_KEY).then(raw => {
-      if (!alive) return;
-      const storedMode = await AsyncStorage.getItem('trucknav_recording_mode');
-      const mode = storedMode === 'manual' ? 'manual' : 'automatic';
-      if (alive) {
+    (async () => {
+      try {
+        const raw = await AsyncStorage.getItem(STORAGE_KEY);
+        const storedMode = await AsyncStorage.getItem('trucknav_recording_mode');
+        if (!alive) return;
+        const mode = storedMode === 'manual' ? 'manual' : 'automatic';
         setRecordingMode(mode);
         NativeModules.DrivingTracking?.setRecordingMode(mode).catch((e: any) => console.log('Mod înregistrare:', e));
-      }
-      if (raw) {
-        try {
-          const parsed = JSON.parse(raw) as SavedState;
-          if (parsed && parsed.startedAt && Array.isArray(parsed.entries)) {
-            setSaved(parsed);
-          }
-        } catch (e) {
-          console.log('Date timpi conducere invalide:', e);
+        if (raw) {
+          try {
+            const parsed = JSON.parse(raw) as SavedState;
+            if (parsed && parsed.startedAt && Array.isArray(parsed.entries)) setSaved(parsed);
+          } catch (e) { console.log('Date timpi conducere invalide:', e); }
         }
+      } catch (e) {
+        console.log('Încărcare timpi:', e);
+      } finally {
+        if (alive) setLoaded(true);
       }
-      setLoaded(true);
-    }).catch(() => setLoaded(true));
+    })();
     const ticker = setInterval(() => setNow(Date.now()), 1000);
     return () => { alive = false; clearInterval(ticker); };
   }, []);
@@ -88,7 +91,7 @@ export default function DrivingTimes({onBack, gpsSpeedKmh, gpsTimestamp}: {onBac
         if (!alive || !native.lastLocationTime || Date.now() - native.lastLocationTime > 120000) return;
         const nativeEntries = JSON.parse(native.history || '[]') as Entry[];
         const validEntries = nativeEntries.filter(item =>
-          ['driving', 'break', 'rest', 'work', 'stop'].includes(item.type) &&
+          ['driving', 'break', 'rest', 'daily_rest', 'weekly_rest', 'work', 'stop'].includes(item.type) &&
           Number.isFinite(item.start) && Number.isFinite(item.end) && item.end > item.start
         );
         setSaved(previous => {
@@ -96,7 +99,7 @@ export default function DrivingTimes({onBack, gpsSpeedKmh, gpsTimestamp}: {onBac
           validEntries.forEach(item => {
             if (!merged.some(old => old.start === item.start && old.end === item.end && old.type === item.type)) merged.push(item);
           });
-          const nextActivity = ['driving', 'break', 'rest', 'work', 'stop'].includes(native.activity) ? native.activity as Activity : previous.activity;
+          const nextActivity = ['driving', 'break', 'rest', 'daily_rest', 'weekly_rest', 'work', 'stop'].includes(native.activity) ? native.activity as Activity : previous.activity;
           const nextStarted = native.activityStarted > 0 ? native.activityStarted : previous.startedAt;
           if (merged.length === previous.entries.length && nextActivity === previous.activity && nextStarted === previous.startedAt) return previous;
           return {activity: nextActivity, startedAt: nextStarted, entries: merged.slice(-1500)};
@@ -137,9 +140,9 @@ export default function DrivingTimes({onBack, gpsSpeedKmh, gpsTimestamp}: {onBac
   const dailyDriving = useMemo(() => {
     let resetAt = 0;
     entries.forEach(item => {
-      if (item.type === 'rest' && item.end - item.start >= 9 * 3600000) resetAt = Math.max(resetAt, item.end);
+      if (['rest', 'daily_rest', 'weekly_rest'].includes(item.type) && item.end - item.start >= 9 * 3600000) resetAt = Math.max(resetAt, item.end);
     });
-    if (saved.activity === 'rest' && currentElapsed >= 9 * 3600000) resetAt = Math.max(resetAt, saved.startedAt + 9 * 3600000);
+    if (['rest', 'daily_rest', 'weekly_rest'].includes(saved.activity) && currentElapsed >= 9 * 3600000) resetAt = Math.max(resetAt, saved.startedAt + 9 * 3600000);
     const total = sumDriving(entries, resetAt, now);
     return total + (saved.activity === 'driving' && saved.startedAt >= resetAt ? currentElapsed : 0);
   }, [entries, saved.activity, saved.startedAt, currentElapsed, now]);
@@ -255,9 +258,29 @@ export default function DrivingTimes({onBack, gpsSpeedKmh, gpsTimestamp}: {onBac
         <Text style={styles.muted}>Cronometru salvat automat pe telefon</Text>
       </View>
 
-      <Text style={styles.section}>ÎNREGISTREAZĂ ACTIVITATEA</Text>
+      <Text style={styles.section}>CARD TAHOGRAF · ÎNREGISTRARE MANUALĂ</Text>
+      <View style={styles.cardControls}>
+        <TouchableOpacity style={[styles.cardButton, styles.cardRemovedButton]} onPress={() => setCardOptionsVisible(true)}>
+          <Text style={styles.buttonText}>CARD SCOS</Text>
+        </TouchableOpacity>
+        <TouchableOpacity style={[styles.cardButton, styles.cardInsertedButton]} onPress={() => { setCardOptionsVisible(false); changeActivity('work'); }}>
+          <Text style={styles.buttonText}>CARD INTRODUS · CIOCANELE</Text>
+        </TouchableOpacity>
+      </View>
+      {cardOptionsVisible && (
+        <View style={styles.cardChoicePanel}>
+          <Text style={styles.cardChoiceTitle}>CARD SCOS · ALEGE ACTIVITATEA</Text>
+          {(['rest', 'break', 'daily_rest', 'weekly_rest'] as Activity[]).map(type => (
+            <TouchableOpacity key={type} style={[styles.cardChoiceButton, saved.activity === type && styles.activeButton]} onPress={() => { changeActivity(type); setCardOptionsVisible(false); }}>
+              <Text style={styles.buttonText}>{LABELS[type]}</Text>
+            </TouchableOpacity>
+          ))}
+        </View>
+      )}
+
+      <Text style={styles.section}>ALTE ACTIVITĂȚI</Text>
       <View style={styles.activityGrid}>
-        {(['driving', 'break', 'rest', 'work', 'stop'] as Activity[]).map(type => (
+        {(['driving', 'stop'] as Activity[]).map(type => (
           <TouchableOpacity key={type} style={[styles.activityButton, saved.activity === type && styles.activeButton, type === 'driving' && styles.driveButton]} onPress={() => changeActivity(type)}>
             <Text style={styles.buttonText}>{LABELS[type]}</Text>
           </TouchableOpacity>
@@ -287,7 +310,7 @@ export default function DrivingTimes({onBack, gpsSpeedKmh, gpsTimestamp}: {onBac
       </View>
       <View style={styles.metricCard}>
         <Text style={styles.metricLabel}>Repausul înregistrat acum</Text>
-        <Text style={styles.metricValue}>{saved.activity === 'rest' ? durationText(currentElapsed) : 'Nu este activ'}</Text>
+        <Text style={styles.metricValue}>{['rest', 'daily_rest', 'weekly_rest'].includes(saved.activity) ? durationText(currentElapsed) : 'Nu este activ'}</Text>
         <Text style={styles.hint}>Repaus zilnic normal: 11 h. Redus: minimum 9 h, cu limitele și condițiile legale.</Text>
         <Text style={styles.hint}>Repaus săptămânal normal: 45 h. Reducerea la minimum 24 h este condiționată de compensare.</Text>
       </View>
@@ -323,6 +346,13 @@ const styles = StyleSheet.create({
   clock: {color: '#fff', fontSize: 42, fontWeight: 'bold', fontVariant: ['tabular-nums'], marginVertical: 5},
   section: {color: '#43D17D', fontSize: 14, fontWeight: 'bold', marginTop: 18, marginBottom: 8},
   activityGrid: {flexDirection: 'row', flexWrap: 'wrap', gap: 8},
+  cardControls: {flexDirection: 'row', flexWrap: 'wrap', gap: 8},
+  cardButton: {flexGrow: 1, minWidth: '46%', padding: 14, borderRadius: 9, justifyContent: 'center', minHeight: 54},
+  cardRemovedButton: {backgroundColor: '#9B6A20'},
+  cardInsertedButton: {backgroundColor: '#1767A5'},
+  cardChoicePanel: {backgroundColor: '#203448', borderRadius: 10, padding: 12, marginTop: 9, gap: 8},
+  cardChoiceTitle: {color: '#43D17D', fontWeight: 'bold', fontSize: 13, marginBottom: 3},
+  cardChoiceButton: {backgroundColor: '#34495e', padding: 13, borderRadius: 8},
   activityButton: {width: '48%', backgroundColor: '#34495e', padding: 14, borderRadius: 8, minHeight: 48, justifyContent: 'center'},
   activeButton: {borderWidth: 2, borderColor: '#43D17D'},
   driveButton: {backgroundColor: '#1767A5'},
