@@ -19,6 +19,7 @@ type TruckSettings = {
 };
 type SavedDestination = {id: string; name: string};
 type SpeedCamera = {id: string; latitude: number; longitude: number; maxspeed?: string};
+type RoadFeature = {id: string; latitude: number; longitude: number; kind: string; label: string; icon: string};
 
 const INITIAL_REGION = {
   latitude: 44.4268,
@@ -33,7 +34,7 @@ const OVERPASS_URL = 'https://overpass-api.de/api/interpreter';
 const MAP_HTML = `<!DOCTYPE html>
 <html><head><meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
 <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css">
-<style>html,body,#map{height:100%;width:100%;margin:0;padding:0;background:#e8edf0}.leaflet-control-attribution{font-size:9px}.truck-icon{font-size:30px;text-align:center;line-height:38px;text-shadow:0 1px 3px #fff}.dest-icon{font-size:28px;text-align:center;line-height:34px}.camera-icon{font-size:20px;text-align:center;line-height:26px}</style>
+<style>html,body,#map{height:100%;width:100%;margin:0;padding:0;background:#e8edf0}.leaflet-control-attribution{font-size:9px}.truck-icon{font-size:30px;text-align:center;line-height:38px;text-shadow:0 1px 3px #fff}.dest-icon{font-size:28px;text-align:center;line-height:34px}.camera-icon{font-size:20px;text-align:center;line-height:26px}.road-feature{font-size:25px;text-align:center;line-height:32px;background:#fff;border:2px solid #263238;border-radius:50%;width:32px;height:32px;box-shadow:0 1px 5px #555}.signal-feature{font-size:23px;text-align:center;line-height:32px;background:#fff;border:2px solid #263238;border-radius:8px;width:34px;height:34px;box-shadow:0 1px 5px #555}</style>
 <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"><\/script></head>
 <body><div id="map"></div><script>
 var map=L.map('map',{zoomControl:true}).setView([44.4268,26.1025],7);
@@ -44,6 +45,10 @@ window.updateTruckMap=function(data){
  if(data.position){
   L.marker([data.position.latitude,data.position.longitude],{icon:L.divIcon({className:'truck-icon',html:'🚛',iconSize:[40,40],iconAnchor:[20,20]})}).addTo(layers).bindPopup('CAMIONUL MEU · POZIȚIE GPS');
  }
+ (data.roadFeatures||[]).forEach(function(f){
+  var cls=f.kind==='semafor'?'signal-feature':'road-feature';
+  L.marker([f.latitude,f.longitude],{icon:L.divIcon({className:cls,html:f.icon,iconSize:[36,36],iconAnchor:[18,18]})}).addTo(layers).bindPopup('<b>'+f.label+'</b><br>OpenStreetMap · date comunitare');
+ });
  (data.cameras||[]).forEach(function(c){
   L.marker([c.latitude,c.longitude],{icon:L.divIcon({className:'camera-icon',html:'📷',iconSize:[28,28],iconAnchor:[14,14]})}).addTo(layers).bindPopup('Cameră radar fixă OSM'+(c.maxspeed?' · Limită: '+c.maxspeed:''));
  });
@@ -106,6 +111,7 @@ export default function App() {
   const [routeSummary, setRouteSummary] = useState('');
   const [routeInstructions, setRouteInstructions] = useState<string[]>([]);
   const [speedCameras, setSpeedCameras] = useState<SpeedCamera[]>([]);
+  const [roadFeatures, setRoadFeatures] = useState<RoadFeature[]>([]);
   const [routeSpeedLimits, setRouteSpeedLimits] = useState<string[]>([]);
   const [savedDestinations, setSavedDestinations] = useState<SavedDestination[]>([]);
   const [truck, setTruck] = useState<TruckSettings>({
@@ -129,11 +135,11 @@ export default function App() {
     const payload = {
       position,
       route: routeCoords,
-      cameras: speedCameras,
+      cameras: speedCameras,\n      roadFeatures,
     };
     const script = 'window.updateTruckMap(' + JSON.stringify(payload).replace(/</g, '\\u003c') + '); true;';
     mapRef.current?.injectJavaScript(script);
-  }, [mapReady, position, routeCoords, speedCameras]);
+  }, [mapReady, position, routeCoords, speedCameras, roadFeatures]);
 
   async function loadSettings() {
     try {
@@ -220,20 +226,29 @@ export default function App() {
     return {latitude: Number(results[0].lat), longitude: Number(results[0].lon)};
   }
 
+  function isNearRoute(feature: Coordinates, points: Coordinates[], maxMeters = 100): boolean {
+    const samples = points.filter((_, index) => index % 4 === 0);
+    const cosLat = Math.cos(feature.latitude * Math.PI / 180);
+    return samples.some(point => {
+      const dy = (point.latitude - feature.latitude) * 111320;
+      const dx = (point.longitude - feature.longitude) * 111320 * cosLat;
+      return Math.sqrt(dx * dx + dy * dy) <= maxMeters;
+    });
+  }
+
   async function loadSpeedCameras(points: Coordinates[]) {
     setSpeedCameras([]);
+    setRoadFeatures([]);
     if (points.length < 2) return;
     const latitudes = points.map(point => point.latitude);
     const longitudes = points.map(point => point.longitude);
-    const south = Math.max(43.3, Math.min(...latitudes) - 0.015);
-    const north = Math.min(48.4, Math.max(...latitudes) + 0.015);
-    const west = Math.max(20.2, Math.min(...longitudes) - 0.02);
-    const east = Math.min(29.9, Math.max(...longitudes) + 0.02);
-    if (south >= north || west >= east) {
-      setSpeedCameras([]);
-      return;
-    }
-    const query = `[out:json][timeout:20];node[highway=speed_camera](${south},${west},${north},${east});out body;`;
+    const south = Math.max(43.3, Math.min(...latitudes) - 0.01);
+    const north = Math.min(48.4, Math.max(...latitudes) + 0.01);
+    const west = Math.max(20.2, Math.min(...longitudes) - 0.01);
+    const east = Math.min(29.9, Math.max(...longitudes) + 0.01);
+    if (south >= north || west >= east) return;
+    const box = `(${south},${west},${north},${east})`;
+    const query = `[out:json][timeout:25];(node[highway=speed_camera]${box};node[highway=traffic_signals]${box};node[highway=stop]${box};node[highway=give_way]${box};node[traffic_sign]${box};node[maxspeed]${box};);out body;`;
     try {
       const response = await fetch(OVERPASS_URL, {
         method: 'POST',
@@ -242,16 +257,37 @@ export default function App() {
       });
       if (!response.ok) throw new Error(`Overpass HTTP ${response.status}`);
       const data = await response.json();
-      const cameras: SpeedCamera[] = (data.elements || []).map((item: any) => ({
-        id: String(item.id),
-        latitude: Number(item.lat),
-        longitude: Number(item.lon),
+      const elements = (data.elements || []).filter((item: any) =>
+        Number.isFinite(Number(item.lat)) && Number.isFinite(Number(item.lon)) &&
+        isNearRoute({latitude:Number(item.lat),longitude:Number(item.lon)}, points)
+      );
+      const cameras: SpeedCamera[] = elements.filter((item: any) => item.tags?.highway === 'speed_camera').map((item: any) => ({
+        id: String(item.id), latitude: Number(item.lat), longitude: Number(item.lon),
         maxspeed: item.tags?.maxspeed ? String(item.tags.maxspeed) : undefined,
-      })).filter((item: SpeedCamera) => Number.isFinite(item.latitude) && Number.isFinite(item.longitude));
+      }));
+      const features: RoadFeature[] = elements.filter((item: any) => item.tags?.highway !== 'speed_camera').map((item: any) => {
+        const tags = item.tags || {};
+        let kind = 'indicator', icon = '⚠️', label = 'Indicator rutier';
+        if (tags.highway === 'traffic_signals') { kind = 'semafor'; icon = '🚦'; label = 'Semafor'; }
+        else if (tags.highway === 'stop') { icon = '🛑'; label = 'STOP'; }
+        else if (tags.highway === 'give_way') { icon = '🔻'; label = 'Cedează trecerea'; }
+        else if (tags.maxspeed) { icon = '🔴'; label = 'Limită de viteză: ' + tags.maxspeed; }
+        else if (tags.traffic_sign) {
+          const sign = String(tags.traffic_sign);
+          if (/no_entry|access|prohibited/i.test(sign)) icon = '⛔';
+          else if (/speed|maximum_speed/i.test(sign)) icon = '🔴';
+          else if (/yield|give_way/i.test(sign)) icon = '🔻';
+          else if (/stop/i.test(sign)) icon = '🛑';
+          label = 'Indicator: ' + sign;
+        }
+        return {id:String(item.id),latitude:Number(item.lat),longitude:Number(item.lon),kind,label,icon};
+      });
       setSpeedCameras(cameras);
+      setRoadFeatures(features);
     } catch (error) {
-      console.log('Camere radar OSM indisponibile:', error);
+      console.log('Indicatoare/semafoare OSM indisponibile:', error);
       setSpeedCameras([]);
+      setRoadFeatures([]);
     }
   }
 
@@ -504,7 +540,7 @@ export default function App() {
             {navigation && routeSpeedLimits.length > 0 && (
               <Text style={styles.speedInfo}>{routeSpeedLimits[0]}</Text>
             )}
-            {navigation && <Text style={styles.cameraInfo}>RADARE FIXE OSM ÎN ZONA TRASEULUI: {speedCameras.length} · date comunitare, pot fi incomplete</Text>}
+            {navigation && <Text style={styles.cameraInfo}>RADARE OSM: {speedCameras.length} · INDICATOARE: {roadFeatures.length} · SEMAFOR: {roadFeatures.filter(item => item.kind === 'semafor').length} · date comunitare, pot fi incomplete</Text>}
             <Text style={styles.vignetteInfo}>ROVINIETĂ: verifică valabilitatea înainte de plecare. Aplicația nu verifică automat plata.</Text>
             <View style={styles.actionRow}>
               <TouchableOpacity style={[styles.greenButton, styles.halfButton]} onPress={saveDestination}>
