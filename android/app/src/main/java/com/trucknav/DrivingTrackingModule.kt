@@ -136,6 +136,27 @@ class DrivingTrackingModule(private val context: ReactApplicationContext) : Reac
   }
 
   @ReactMethod
+  fun startBreakTimer(startedAt: Double, promise: Promise) {
+    try {
+      val intent = Intent(context, DrivingTrackingService::class.java).apply {
+        action = "START_BREAK_TIMER"
+        putExtra("startedAt", startedAt.toLong())
+      }
+      if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) context.startForegroundService(intent) else context.startService(intent)
+      promise.resolve(true)
+    } catch (e: Exception) { promise.reject("BREAK_TIMER_START", e) }
+  }
+
+  @ReactMethod
+  fun cancelBreakTimer(promise: Promise) {
+    try {
+      val intent = Intent(context, DrivingTrackingService::class.java).apply { action = "CANCEL_BREAK_TIMER" }
+      if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) context.startForegroundService(intent) else context.startService(intent)
+      promise.resolve(true)
+    } catch (e: Exception) { promise.reject("BREAK_TIMER_CANCEL", e) }
+  }
+
+  @ReactMethod
   fun stop(promise: Promise) {
     try {
       context.stopService(Intent(context, DrivingTrackingService::class.java))
