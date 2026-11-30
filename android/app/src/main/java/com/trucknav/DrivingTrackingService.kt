@@ -15,7 +15,12 @@ import android.os.Build
 import android.os.Bundle
 import android.os.IBinder
 import android.os.Looper
+import android.os.Handler
 import android.content.pm.ServiceInfo
+import android.media.AudioManager
+import android.media.ToneGenerator
+import android.speech.tts.TextToSpeech
+import java.util.Locale
 import org.json.JSONArray
 import org.json.JSONObject
 
@@ -25,6 +30,10 @@ class DrivingTrackingService : Service(), LocationListener {
   private var activityStarted = System.currentTimeMillis()
   private var stoppedSince = 0L
   private var lastSpeed = 0.0
+  private val breakHandler = Handler(Looper.getMainLooper())
+  private var break15Runnable: Runnable? = null
+  private var break45Runnable: Runnable? = null
+  private var toneGenerator: ToneGenerator? = null
   private val prefs by lazy { getSharedPreferences("trucknav_auto_tracking", Context.MODE_PRIVATE) }
 
   override fun onCreate() {
@@ -40,6 +49,7 @@ class DrivingTrackingService : Service(), LocationListener {
     activityStarted = prefs.getLong("activity_started", System.currentTimeMillis())
     locationManager = getSystemService(Context.LOCATION_SERVICE) as LocationManager
     beginUpdates()
+    restoreBreakTimer()
   }
 
   private fun createChannel() {
@@ -47,6 +57,93 @@ class DrivingTrackingService : Service(), LocationListener {
       val channel = NotificationChannel("trucknav_driving", "TruckNav · timpi șofer", NotificationManager.IMPORTANCE_LOW)
       channel.description = "Detectare automată a deplasării și opririlor camionului"
       (getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager).createNotificationChannel(channel)
+    }
+  }
+
+  private fun announceBreak(message: String, isFinal: Boolean) {
+    try {
+      if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+        val channel = NotificationChannel("trucknav_break_alerts", "TruckNav · alerte pauză", NotificationManager.IMPORTANCE_HIGH)
+        channel.description = "Avertizări sonore pentru pauzele șoferului"
+        (getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager).createNotificationChannel(channel)
+      }
+      val builder = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O)
+        Notification.Builder(this, "trucknav_break_alerts") else Notification.Builder(this)
+      val notification = builder.setSmallIcon(android.R.drawable.ic_lock_idle_alarm)
+        .setContentTitle("TruckNav · pauză")
+        .setContentText(message)
+        .setAutoCancel(true)
+        .setDefaults(Notification.DEFAULT_SOUND or Notification.DEFAULT_VIBRATE)
+        .build()
+      (getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager).notify(if (isFinal) 7150 else 7145, notification)
+    } catch (_: Exception) {}
+    try {
+      if (toneGenerator == null) toneGenerator = ToneGenerator(AudioManager.STREAM_ALARM, 100)
+      toneGenerator?.startTone(ToneGenerator.TONE_PROP_BEEP, 1200)
+    } catch (_: Exception) {}
+    try {
+      val voice = TextToSpeech(this) { status ->
+        if (status == TextToSpeech.SUCCESS) {
+          voiceLanguageAndSpeak(message)
+        }
+      }
+    } catch (_: Exception) {}
+  }
+
+  private fun voiceLanguageAndSpeak(message: String) {
+    try {
+      val voice = TextToSpeech(this) { status ->
+        if (status == TextToSpeech.SUCCESS) {
+          voice.language = Locale("ro", "RO")
+          voice.setSpeechRate(0.95f)
+          voice.speak(message, TextToSpeech.QUEUE_FLUSH, null, "trucknav-break-" + System.currentTimeMillis())
+        }
+      }
+    } catch (_: Exception) {}
+  }
+
+  private fun cancelBreakTimer() {
+    break15Runnable?.let { breakHandler.removeCallbacks(it) }
+    break45Runnable?.let { breakHandler.removeCallbacks(it) }
+    break15Runnable = null
+    break45Runnable = null
+    prefs.edit().remove("break_started_at").putBoolean("break_15_announced", false).putBoolean("break_45_announced", false).apply()
+  }
+
+  private fun startBreakTimer(startedAt: Long) {
+    break15Runnable?.let { breakHandler.removeCallbacks(it) }
+    break45Runnable?.let { breakHandler.removeCallbacks(it) }
+    prefs.edit().putLong("break_started_at", startedAt)
+      .putBoolean("break_15_announced", false).putBoolean("break_45_announced", false).apply()
+    scheduleBreakTimer(startedAt, false, false)
+  }
+
+  private fun restoreBreakTimer() {
+    val started = prefs.getLong("break_started_at", 0L)
+    if (started > 0L) scheduleBreakTimer(started,
+      prefs.getBoolean("break_15_announced", false),
+      prefs.getBoolean("break_45_announced", false))
+  }
+
+  private fun scheduleBreakTimer(started: Long, announced15: Boolean, announced45: Boolean) {
+    val now = System.currentTimeMillis()
+    if (!announced15) {
+      break15Runnable = Runnable {
+        if (activity == "break") {
+          prefs.edit().putBoolean("break_15_announced", true).apply()
+          announceBreak("Au trecut 15 minute din pauză.", false)
+        }
+      }
+      breakHandler.postDelayed(break15Runnable!!, (started + 15L * 60000L - now).coerceAtLeast(0L))
+    }
+    if (!announced45) {
+      break45Runnable = Runnable {
+        if (activity == "break") {
+          prefs.edit().putBoolean("break_45_announced", true).apply()
+          announceBreak("Pauza de 45 de minute s-a încheiat. Poți continua activitatea numai dacă ceilalți timpi legali permit.", true)
+        }
+      }
+      breakHandler.postDelayed(break45Runnable!!, (started + 45L * 60000L - now).coerceAtLeast(0L))
     }
   }
 
@@ -84,7 +181,7 @@ class DrivingTrackingService : Service(), LocationListener {
       switchActivity("driving", now)
     } else if (speed < 3.0) {
       if (stoppedSince == 0L) stoppedSince = now
-      if (now - stoppedSince >= 180000L) switchActivity("stop", now)
+      if (now - stoppedSince >= 180000L && activity !in listOf("break", "rest", "work")) switchActivity("stop", now)
     } else {
       stoppedSince = 0L
     }
@@ -101,6 +198,7 @@ class DrivingTrackingService : Service(), LocationListener {
 
   private fun switchActivity(next: String, now: Long) {
     if (activity == next) return
+    if (activity == "break" && next != "break") cancelBreakTimer()
     val history = try { JSONArray(prefs.getString("history", "[]") ?: "[]") } catch (_: Exception) { JSONArray() }
     if (activity != "unknown" && now > activityStarted) {
       history.put(JSONObject().put("type", activity).put("start", activityStarted).put("end", now).put("source", "gps"))
@@ -122,6 +220,12 @@ class DrivingTrackingService : Service(), LocationListener {
       stopSelf()
       return START_NOT_STICKY
     }
+    if (intent?.action == "START_BREAK_TIMER") {
+      startBreakTimer(intent.getLongExtra("startedAt", System.currentTimeMillis()))
+    }
+    if (intent?.action == "CANCEL_BREAK_TIMER") {
+      cancelBreakTimer()
+    }
     if (intent?.action == "SET_ACTIVITY") {
       val next = intent.getStringExtra("activity")
       if (next in listOf("driving", "break", "rest", "work", "stop")) switchActivity(next!!, System.currentTimeMillis())
@@ -130,6 +234,10 @@ class DrivingTrackingService : Service(), LocationListener {
   }
 
   override fun onDestroy() {
+    break15Runnable?.let { breakHandler.removeCallbacks(it) }
+    break45Runnable?.let { breakHandler.removeCallbacks(it) }
+    try { toneGenerator?.release() } catch (_: Exception) {}
+    toneGenerator = null
     try { locationManager.removeUpdates(this) } catch (_: Exception) {}
     super.onDestroy()
   }
