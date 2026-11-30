@@ -34,6 +34,7 @@ class DrivingTrackingService : Service(), LocationListener {
   private var break15Runnable: Runnable? = null
   private var break45Runnable: Runnable? = null
   private var toneGenerator: ToneGenerator? = null
+  private var breakTts: TextToSpeech? = null
   private val prefs by lazy { getSharedPreferences("trucknav_auto_tracking", Context.MODE_PRIVATE) }
 
   override fun onCreate() {
@@ -82,21 +83,15 @@ class DrivingTrackingService : Service(), LocationListener {
       toneGenerator?.startTone(ToneGenerator.TONE_PROP_BEEP, 1200)
     } catch (_: Exception) {}
     try {
-      val voice = TextToSpeech(this) { status ->
+      breakTts?.stop()
+      breakTts?.shutdown()
+      breakTts = TextToSpeech(this) { status ->
         if (status == TextToSpeech.SUCCESS) {
-          voiceLanguageAndSpeak(message)
-        }
-      }
-    } catch (_: Exception) {}
-  }
-
-  private fun voiceLanguageAndSpeak(message: String) {
-    try {
-      val voice = TextToSpeech(this) { status ->
-        if (status == TextToSpeech.SUCCESS) {
-          voice.language = Locale("ro", "RO")
-          voice.setSpeechRate(0.95f)
-          voice.speak(message, TextToSpeech.QUEUE_FLUSH, null, "trucknav-break-" + System.currentTimeMillis())
+          try {
+            breakTts?.language = Locale("ro", "RO")
+            breakTts?.setSpeechRate(0.95f)
+            breakTts?.speak(message, TextToSpeech.QUEUE_FLUSH, null, "trucknav-break-" + System.currentTimeMillis())
+          } catch (_: Exception) {}
         }
       }
     } catch (_: Exception) {}
@@ -238,6 +233,8 @@ class DrivingTrackingService : Service(), LocationListener {
     break45Runnable?.let { breakHandler.removeCallbacks(it) }
     try { toneGenerator?.release() } catch (_: Exception) {}
     toneGenerator = null
+    try { breakTts?.stop(); breakTts?.shutdown() } catch (_: Exception) {}
+    breakTts = null
     try { locationManager.removeUpdates(this) } catch (_: Exception) {}
     super.onDestroy()
   }
