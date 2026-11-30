@@ -459,6 +459,36 @@ export default function App() {
       }
 
       const candidateTrips = [data.trip, ...(Array.isArray(data.alternates) ? data.alternates.map((item: any) => item.trip || item) : [])];
+      if (candidateTrips.length < 3) {
+        const routeVariants = [
+          {use_tolls: 0.0, use_highways: 0.8},
+          {use_tolls: 0.5, use_highways: 0.2},
+        ];
+        for (const variant of routeVariants) {
+          if (candidateTrips.length >= 3) break;
+          try {
+            const variantBody: any = JSON.parse(JSON.stringify(requestBody));
+            variantBody.costing_options.truck.use_tolls = variant.use_tolls;
+            variantBody.costing_options.truck.use_highways = variant.use_highways;
+            const variantResponse = await fetch(VALHALLA_ROUTING_URL, {
+              method: 'POST',
+              headers: {'Content-Type': 'application/json', 'Accept': 'application/json'},
+              body: JSON.stringify(variantBody),
+            });
+            if (!variantResponse.ok) continue;
+            const variantData = await variantResponse.json();
+            const variantTrip = variantData?.trip;
+            if (!variantTrip || variantTrip.status !== 0 || !Array.isArray(variantTrip.legs)) continue;
+            const signature = variantTrip.legs.map((leg: any) => leg.shape || '').join('|');
+            const duplicate = candidateTrips.some((existing: any) =>
+              (existing?.legs || []).map((leg: any) => leg.shape || '').join('|') === signature
+            );
+            if (!duplicate) candidateTrips.push(variantTrip);
+          } catch (variantError) {
+            console.log('Variantă alternativă indisponibilă:', variantError);
+          }
+        }
+      }
       const options: RouteOption[] = candidateTrips.slice(0, 3).map((trip: any, index: number) => {
         const legs = trip?.legs;
         if (!Array.isArray(legs) || legs.length === 0) return null;
