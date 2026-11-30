@@ -313,11 +313,19 @@ export default function App() {
         Number.isFinite(item.latitude) && Number.isFinite(item.longitude) &&
         points.some(point => distanceMeters(point, item) <= 65)
       );
-      features.sort((a, b) => {
-        const da = Math.min(...points.map(p => distanceMeters(p, a)));
-        const db = Math.min(...points.map(p => distanceMeters(p, b)));
-        return da - db;
-      });
+      const routePosition = (feature: TrafficFeature) => {
+        let bestIndex = 0;
+        let bestDistance = Number.POSITIVE_INFINITY;
+        points.forEach((point, index) => {
+          const distance = distanceMeters(point, feature);
+          if (distance < bestDistance) {
+            bestDistance = distance;
+            bestIndex = index;
+          }
+        });
+        return bestIndex;
+      };
+      features.sort((a, b) => routePosition(a) - routePosition(b));
       setTrafficFeatures(features);
     } catch (error) {
       console.log('Indicatoare/semafoare OSM indisponibile:', error);
