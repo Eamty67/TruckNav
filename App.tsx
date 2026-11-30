@@ -358,14 +358,20 @@ const [showDrivingTimes, setShowDrivingTimes] = useState(false);
         lastWarningDistancesRef.current.delete(id);
         continue;
       }
-      const stages = [
-        {key: '150', limit: 150, prefix: 'În aproximativ 150 de metri. '},
-        {key: '100', limit: 100, prefix: 'În aproximativ 100 de metri. '},
-        {key: '50', limit: 50, prefix: 'În aproximativ 50 de metri. '},
-        {key: '10', limit: 10, prefix: 'Atenție, în aproximativ 10 metri. '},
-      ];
+      const stages = warning.kind === 'signal'
+        ? [
+            {key: '150', limit: 150, prefix: 'În aproximativ 150 de metri. '},
+            {key: '100', limit: 100, prefix: 'În aproximativ 100 de metri. '},
+            {key: '50', limit: 50, prefix: 'În aproximativ 50 de metri. '},
+            {key: '10', limit: 10, prefix: 'Atenție, în aproximativ 10 metri. '},
+          ]
+        : [{key: 'once', limit: 150, prefix: 'Atenție, urmează '}];
       const nextStage = previousDistance === undefined
-        ? (distance <= 10 ? stages[3] : distance <= 50 ? stages[2] : distance <= 100 ? stages[1] : distance <= 150 ? stages[0] : undefined)
+        ? (distance <= 150
+            ? warning.kind === 'signal'
+              ? (distance <= 10 ? stages[3] : distance <= 50 ? stages[2] : distance <= 100 ? stages[1] : stages[0])
+              : stages[0]
+            : undefined)
         : stages.find(stage => previousDistance > stage.limit && distance <= stage.limit);
       lastWarningDistancesRef.current.set(id, distance);
       if (!nextStage || announcedWarningsRef.current.has(id + ':' + nextStage.key)) continue;
