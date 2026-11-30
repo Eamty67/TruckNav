@@ -2,7 +2,7 @@ import React, {useEffect, useRef, useState} from 'react';
 import {
   View, Text, TextInput, TouchableOpacity, StyleSheet,
   Alert, ScrollView, Keyboard, Linking, ActivityIndicator,
-  PermissionsAndroid, Platform, NativeModules, StatusBar
+  PermissionsAndroid, Platform, NativeModules, StatusBar, AppState
 } from 'react-native';
 import {WebView} from 'react-native-webview';
 import Geolocation from '@react-native-community/geolocation';
@@ -122,6 +122,10 @@ export default function App() {
   const mapRef = useRef<WebView | null>(null);
   const watchRef = useRef<number | null>(null);
   const announcedStepRef = useRef<number>(-1);
+  const offRouteCountRef = useRef<number>(0);
+  const reroutingRef = useRef<boolean>(false);
+  const lastRerouteAttemptRef = useRef<number>(0);
+  const lastBackgroundResumeRef = useRef<number>(0);
   function sendMapCommand(command: 'center' | 'fit' | 'update', payload: any) {
     mapRef.current?.injectJavaScript(`window.TruckNavMap && window.TruckNavMap.${command}(${JSON.stringify(payload)}); true;`);
   }
@@ -173,6 +177,40 @@ export default function App() {
       sendMapCommand('center', position);
     }
   }, [mapReady, position, routeCoords.length]);
+
+  useEffect(() => {
+    if (!isDriving || !position || routeCoords.length < 2 || reroutingRef.current) return;
+    let nearest = Infinity;
+    for (let i = 0; i < routeCoords.length; i++) {
+      const d = distanceMeters(position, routeCoords[i]);
+      if (d < nearest) nearest = d;
+    }
+    if (nearest <= 65) {
+      offRouteCountRef.current = 0;
+      return;
+    }
+    offRouteCountRef.current += 1;
+    const now = Date.now();
+    if (offRouteCountRef.current < 2 || now - lastRerouteAttemptRef.current < 20000) return;
+    offRouteCountRef.current = 0;
+    lastRerouteAttemptRef.current = now;
+    reroutingRef.current = true;
+    NativeModules.DrivingTracking?.speak('Ai părăsit traseul. Recalculez ruta.').catch(() => {});
+    calculateRoute().finally(() => {
+      reroutingRef.current = false;
+    });
+  }, [isDriving, position, routeCoords]);
+
+  useEffect(() => {
+    const subscription = AppState.addEventListener('change', state => {
+      if (state === 'active' && isDriving && Date.now() - lastBackgroundResumeRef.current > 10000) {
+        lastBackgroundResumeRef.current = Date.now();
+        reroutingRef.current = true;
+        calculateRoute().finally(() => { reroutingRef.current = false; });
+      }
+    });
+    return () => subscription.remove();
+  }, [isDriving]);
 
   useEffect(() => {
     if (!isDriving || !position || routeSteps.length === 0) return;
@@ -490,6 +528,9 @@ export default function App() {
       setRouteSummary(`${totalLength.toFixed(1)} km · ${Math.round(totalDuration / 60)} min`);
       setRouteInstructions(instructions);
       setRouteSteps(steps);
+      announcedStepRef.current = -1;
+      offRouteCountRef.current = 0;
+      announcedWarningsRef.current.clear();
       setActiveStepIndex(0);
       setRouteSpeedLimits(['Valhalla / OpenStreetMap · datele de viteză pot fi incomplete']);
       setNavigation(true);
@@ -516,6 +557,8 @@ export default function App() {
     }
     setActiveStepIndex(0);
     announcedStepRef.current = -1;
+    offRouteCountRef.current = 0;
+    lastRerouteAttemptRef.current = 0;
     setIsDriving(true);
     setNavigation(true);
     requestAnimationFrame(() => {
@@ -557,7 +600,9 @@ export default function App() {
 
   function stopNavigation() {
     NativeModules.DrivingTracking?.stopSpeech?.();
+    NativeModules.DrivingTracking?.clearNavigationRoute?.().catch(() => {});
     announcedStepRef.current = -1;
+    offRouteCountRef.current = 0;
     setIsDriving(false);
     setNavigation(false);
     setRouteCoords([]);
