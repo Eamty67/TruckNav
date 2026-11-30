@@ -48,6 +48,7 @@ export default function DrivingTimes({onBack, gpsSpeedKmh, gpsTimestamp}: {onBac
   const [gpsMessage, setGpsMessage] = useState('Aștept date GPS...');
   const stationarySince = React.useRef<number | null>(null);
   const lastAutoChange = React.useRef<number>(0);
+  const alertedThresholds = React.useRef(new Set<string>());
 
   useEffect(() => {
     let alive = true;
@@ -169,6 +170,36 @@ export default function DrivingTimes({onBack, gpsSpeedKmh, gpsTimestamp}: {onBac
   const dailyRemaining = Math.max(0, 9 * 3600000 - dailyDriving);
   const weeklyRemaining = Math.max(0, 56 * 3600000 - thisWeek);
   const fortnightRemaining = Math.max(0, 90 * 3600000 - twoWeekTotal);
+
+  // Avertizări preventive: se redau o singură dată la fiecare prag și se rearmează
+  // când începe un nou interval de conducere sau crește timpul disponibil.
+  useEffect(() => {
+    if (saved.activity !== 'driving') {
+      alertedThresholds.current.clear();
+      return;
+    }
+    const checks = [
+      {key: 'break30', remaining: nextBreak, threshold: 30 * 60000,
+        message: 'Mai ai cel mult 30 de minute până la pauza obligatorie. Caută un loc sigur pentru oprire.'},
+      {key: 'break10', remaining: nextBreak, threshold: 10 * 60000,
+        message: 'Atenție. Mai ai cel mult 10 minute până la limita de 4 ore și 30 de minute de conducere. Oprește în siguranță pentru pauză.'},
+      {key: 'daily30', remaining: dailyRemaining, threshold: 30 * 60000,
+        message: 'Te apropii de limita zilnică normală de 9 ore. Verifică dacă mai ai dreptul la extensia legală până la 10 ore.'},
+      {key: 'weekly1h', remaining: weeklyRemaining, threshold: 60 * 60000,
+        message: 'Mai ai cel mult o oră până la limita săptămânală de 56 de ore. Planifică oprirea.'},
+      {key: 'fortnight1h', remaining: fortnightRemaining, threshold: 60 * 60000,
+        message: 'Mai ai cel mult o oră până la limita de 90 de ore în două săptămâni. Planifică oprirea.'},
+    ];
+    checks.forEach(item => {
+      if (item.remaining > 0 && item.remaining <= item.threshold && !alertedThresholds.current.has(item.key)) {
+        alertedThresholds.current.add(item.key);
+        NativeModules.DrivingTracking?.alertDriver?.(item.message)?.catch((e: any) =>
+          console.log('Avertizare șofer:', e));
+      } else if (item.remaining > item.threshold) {
+        alertedThresholds.current.delete(item.key);
+      }
+    });
+  }, [saved.activity, nextBreak, dailyRemaining, weeklyRemaining, fortnightRemaining]);
 
   function changeActivity(next: Activity) {
     if (!loaded || next === saved.activity) return;
