@@ -157,6 +157,20 @@ class DrivingTrackingModule(private val context: ReactApplicationContext) : Reac
   }
 
   @ReactMethod
+  fun alertDriver(message: String, promise: Promise) {
+    val text = message.trim()
+    if (text.isEmpty()) { promise.resolve(false); return }
+    try {
+      val intent = Intent(context, DrivingTrackingService::class.java).apply {
+        action = "DRIVER_ALERT"
+        putExtra("message", text)
+      }
+      if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) context.startForegroundService(intent) else context.startService(intent)
+      promise.resolve(true)
+    } catch (e: Exception) { promise.reject("DRIVER_ALERT", e) }
+  }
+
+  @ReactMethod
   fun stop(promise: Promise) {
     try {
       context.stopService(Intent(context, DrivingTrackingService::class.java))
