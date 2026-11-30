@@ -7,6 +7,8 @@ import android.os.Build
 import android.app.Activity
 import android.net.Uri
 import java.io.File
+import android.speech.tts.TextToSpeech
+import java.util.Locale
 import com.facebook.react.bridge.ActivityEventListener
 import com.facebook.react.ReactPackage
 import com.facebook.react.bridge.Promise
@@ -19,8 +21,23 @@ import com.facebook.react.bridge.NativeModule
 class DrivingTrackingModule(private val context: ReactApplicationContext) : ReactContextBaseJavaModule(context), ActivityEventListener {
   private var dddPromise: Promise? = null
   private val pickerRequestCode = 7103
+  @Volatile private var speechEngine: TextToSpeech? = null
+  @Volatile private var speechReady = false
 
-  init { context.addActivityEventListener(this) }
+  init {
+    context.addActivityEventListener(this)
+    speechEngine = TextToSpeech(context) { status ->
+      speechReady = status == TextToSpeech.SUCCESS
+      if (speechReady) {
+        val engine = speechEngine
+        val result = engine?.setLanguage(Locale("ro", "RO"))
+        if (result == TextToSpeech.LANG_MISSING_DATA || result == TextToSpeech.LANG_NOT_SUPPORTED) {
+          engine?.setLanguage(Locale("ro"))
+        }
+        engine?.setSpeechRate(0.96f)
+      }
+    }
+  }
 
   override fun onActivityResult(activity: Activity, requestCode: Int, resultCode: Int, data: Intent?) {
     if (requestCode != pickerRequestCode) return
@@ -58,6 +75,36 @@ class DrivingTrackingModule(private val context: ReactApplicationContext) : Reac
   }
 
   override fun onNewIntent(intent: Intent) {}
+
+  @ReactMethod
+  fun speak(message: String, promise: Promise) {
+    val text = message.trim()
+    if (text.isEmpty()) { promise.resolve(false); return }
+    val engine = speechEngine
+    if (engine == null || !speechReady) {
+      promise.reject("TTS_NOT_READY", "Vocea română se inițializează. Încearcă din nou.")
+      return
+    }
+    try {
+      val result = engine.speak(text, TextToSpeech.QUEUE_FLUSH, null, "trucknav-${System.currentTimeMillis()}")
+      if (result == TextToSpeech.SUCCESS) promise.resolve(true)
+      else promise.reject("TTS_SPEAK", "Telefonul nu a putut reda instrucțiunea vocală.")
+    } catch (e: Exception) {
+      promise.reject("TTS_ERROR", e)
+    }
+  }
+
+  @ReactMethod
+  fun stopSpeech() {
+    try { speechEngine?.stop() } catch (_: Exception) {}
+  }
+
+  override fun invalidate() {
+    try { speechEngine?.stop(); speechEngine?.shutdown() } catch (_: Exception) {}
+    speechEngine = null
+    speechReady = false
+    super.invalidate()
+  }
 
   override fun getName() = "DrivingTracking"
 
