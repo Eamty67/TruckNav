@@ -19,6 +19,7 @@ type TruckSettings = {
 };
 type SavedDestination = {id: string; name: string};
 type SpeedCamera = {id: string; latitude: number; longitude: number; maxspeed?: string};
+type RouteStep = {instruction: string; coordinate: Coordinates};
 
 const INITIAL_REGION = {
   latitude: 44.4268,
@@ -54,6 +55,16 @@ function decodePolyline6(encoded: string): Coordinates[] {
   return points;
 }
 
+function distanceMeters(a: Coordinates, b: Coordinates): number {
+  const rad = (value: number) => value * Math.PI / 180;
+  const dLat = rad(b.latitude - a.latitude);
+  const dLon = rad(b.longitude - a.longitude);
+  const lat1 = rad(a.latitude);
+  const lat2 = rad(b.latitude);
+  const h = Math.sin(dLat / 2) ** 2 + Math.cos(lat1) * Math.cos(lat2) * Math.sin(dLon / 2) ** 2;
+  return 6371000 * 2 * Math.atan2(Math.sqrt(h), Math.sqrt(1 - h));
+}
+
 function numberOrThrow(value: string, label: string): number {
   const parsed = Number(String(value).replace(',', '.'));
   if (!Number.isFinite(parsed) || parsed <= 0) {
@@ -80,6 +91,8 @@ export default function App() {
   const [showDrivingTimes, setShowDrivingTimes] = useState(false);
   const [routeSummary, setRouteSummary] = useState('');
   const [routeInstructions, setRouteInstructions] = useState<string[]>([]);
+  const [routeSteps, setRouteSteps] = useState<RouteStep[]>([]);
+  const [activeStepIndex, setActiveStepIndex] = useState(0);
   const [speedCameras, setSpeedCameras] = useState<SpeedCamera[]>([]);
   const [routeSpeedLimits, setRouteSpeedLimits] = useState<string[]>([]);
   const [savedDestinations, setSavedDestinations] = useState<SavedDestination[]>([]);
@@ -107,6 +120,14 @@ export default function App() {
       );
     }
   }, [mapReady, position, routeCoords.length]);
+
+  useEffect(() => {
+    if (!isDriving || !position || routeSteps.length === 0) return;
+    const next = routeSteps[activeStepIndex];
+    if (next && distanceMeters(position, next.coordinate) < 45 && activeStepIndex < routeSteps.length - 1) {
+      setActiveStepIndex(index => Math.min(index + 1, routeSteps.length - 1));
+    }
+  }, [isDriving, position, routeSteps, activeStepIndex]);
 
   useEffect(() => {
     if (!isDriving || !mapReady || !position) return;
@@ -308,10 +329,19 @@ export default function App() {
 
       const allPoints: Coordinates[] = [];
       const instructions: string[] = [];
+      const steps: RouteStep[] = [];
       legs.forEach((leg: any) => {
-        if (leg.shape) allPoints.push(...decodePolyline6(leg.shape));
+        const legPoints: Coordinates[] = leg.shape ? decodePolyline6(leg.shape) : [];
+        const offset = allPoints.length;
+        allPoints.push(...legPoints);
         (leg.maneuvers || []).forEach((maneuver: any) => {
-          if (maneuver.instruction) instructions.push(String(maneuver.instruction));
+          if (maneuver.instruction) {
+            const instruction = String(maneuver.instruction);
+            instructions.push(instruction);
+            const shapeIndex = Number(maneuver.begin_shape_index ?? maneuver.end_shape_index ?? 0);
+            const coordinate = legPoints[Math.max(0, Math.min(legPoints.length - 1, shapeIndex))];
+            if (coordinate) steps.push({instruction, coordinate});
+          }
         });
       });
       const summary = data.trip.summary || {};
@@ -331,6 +361,8 @@ export default function App() {
       setRouteCoords(validPoints);
       setRouteSummary(`${totalLength.toFixed(1)} km · ${Math.round(totalDuration / 60)} min`);
       setRouteInstructions(instructions);
+      setRouteSteps(steps);
+      setActiveStepIndex(0);
       setRouteSpeedLimits(['Valhalla / OpenStreetMap · datele de viteză pot fi incomplete']);
       setNavigation(true);
       loadSpeedCameras(validPoints);
@@ -356,6 +388,7 @@ export default function App() {
       Alert.alert('GPS indisponibil', 'Aștept poziția GPS înainte de pornirea cursei.');
       return;
     }
+    setActiveStepIndex(0);
     setIsDriving(true);
     setNavigation(true);
     requestAnimationFrame(() => {
@@ -403,6 +436,8 @@ export default function App() {
     setRouteCoords([]);
     setRouteSummary('');
     setRouteInstructions([]);
+    setRouteSteps([]);
+    setActiveStepIndex(0);
     setSpeedCameras([]);
     setRouteSpeedLimits([]);
   }
@@ -562,7 +597,7 @@ export default function App() {
 
           {isDriving && <View style={styles.navigationTop}>
             <Text style={styles.navigationLabel}>NAVIGARE ACTIVĂ · CAMION</Text>
-            <Text style={styles.navigationInstruction}>{routeInstructions[0] || 'Urmează traseul albastru'}</Text>
+            <Text style={styles.navigationInstruction}>{routeSteps[activeStepIndex]?.instruction || routeInstructions[0] || 'Urmează traseul albastru'}</Text>
             <Text style={styles.navigationMeta}>{routeSummary} · GPS activ</Text>
             <TouchableOpacity style={styles.previewButton} onPress={exitFullScreen}>
               <Text style={styles.buttonText}>IEȘIRE DIN ECRAN COMPLET</Text>
@@ -600,7 +635,7 @@ export default function App() {
               )}
             </View>
             {navigation && routeInstructions.length > 0 && (
-              <Text numberOfLines={2} style={styles.instructionText}>{routeInstructions[0]}</Text>
+              <Text numberOfLines={2} style={styles.instructionText}>{routeSteps[activeStepIndex]?.instruction || routeInstructions[0]}</Text>
             )}
           </View>}
         </>
