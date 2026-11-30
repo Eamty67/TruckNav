@@ -36,14 +36,15 @@ const OVERPASS_URL = 'https://overpass-api.de/api/interpreter';
 const MAP_HTML = `<!DOCTYPE html>
 <html><head><meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
 <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css">
-<style>html,body,#map{height:100%;width:100%;margin:0;padding:0;background:#e8edf0}.leaflet-control-attribution{font-size:10px}.truck-icon{font-size:30px;line-height:34px;text-shadow:0 1px 3px #fff;transform-origin:center}.camera-dot{width:13px;height:13px;border-radius:50%;background:#e11d48;border:2px solid white;box-shadow:0 1px 5px #333}</style>
+<style>html,body,#map{height:100%;width:100%;margin:0;padding:0;background:#e8edf0}.leaflet-control-attribution{font-size:10px}.truck-icon{width:46px;height:78px;transform-origin:50% 50%;transition:transform .18s linear;filter:drop-shadow(0 2px 3px rgba(0,0,0,.55))}.truck-icon svg{display:block;width:100%;height:100%;overflow:visible}.camera-dot{width:13px;height:13px;border-radius:50%;background:#e11d48;border:2px solid white;box-shadow:0 1px 5px #333}</style>
 </head><body><div id="map"></div><script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script><script>
 (function(){
  const map=L.map('map',{zoomControl:false}).setView([44.4268,26.1025],7);
  L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png',{maxZoom:19,attribution:'© OpenStreetMap contributors'}).addTo(map);
  let routeLayer=null,routeOutline=null,truckMarker=null,destinationMarker=null,cameraLayer=L.layerGroup().addTo(map);
  let warningLayer=L.layerGroup().addTo(map);
- const truckIcon=L.divIcon({className:'',html:'<div id="truck-icon" class="truck-icon">🚛</div>',iconSize:[38,38],iconAnchor:[19,19]});
+ const truckSvg='<div id="truck-icon" class="truck-icon"><svg viewBox="0 0 46 78" xmlns="http://www.w3.org/2000/svg" aria-label="Camion orientat înainte"><rect x="9" y="25" width="28" height="48" rx="4" fill="#d9e1e8" stroke="#263746" stroke-width="2"/><rect x="12" y="29" width="22" height="39" rx="2" fill="#f4f7fa" stroke="#71808c" stroke-width="1.2"/><path d="M14 35H32 M14 41H32 M14 47H32 M14 53H32 M14 59H32" stroke="#a8b4bf" stroke-width="1"/><rect x="5" y="31" width="5" height="15" rx="2" fill="#202a33"/><rect x="36" y="31" width="5" height="15" rx="2" fill="#202a33"/><path d="M10 24 Q10 13 16 7 Q23 2 30 7 Q36 13 36 24 L34 29H12Z" fill="#1674c5" stroke="#17364e" stroke-width="2"/><path d="M15 12 Q23 6 31 12 L33 21H13Z" fill="#9edcf4" stroke="#17364e" stroke-width="1.5"/><path d="M13 22H33L35 28H11Z" fill="#0c4e82" stroke="#17364e" stroke-width="1.3"/><rect x="2" y="13" width="7" height="4" rx="1.5" fill="#263746"/><rect x="37" y="13" width="7" height="4" rx="1.5" fill="#263746"/><rect x="13" y="3" width="6" height="3" rx="1" fill="#fff2b0"/><rect x="27" y="3" width="6" height="3" rx="1" fill="#fff2b0"/><rect x="13" y="69" width="7" height="3" rx="1" fill="#e53935"/><rect x="26" y="69" width="7" height="3" rx="1" fill="#e53935"/><path d="M23 1L19 7H27Z" fill="#ffe082" stroke="#263746" stroke-width=".8"/></svg></div>';
+ const truckIcon=L.divIcon({className:'',html:truckSvg,iconSize:[46,78],iconAnchor:[23,39]});
  const cameraIcon=L.divIcon({className:'',html:'<div class="camera-dot"></div>',iconSize:[17,17],iconAnchor:[8,8]});
  const warningIcon=(kind)=>L.divIcon({className:'',html:'<div style="font-size:23px;text-shadow:0 1px 3px #fff">'+(kind==='signal'?'🚦':'⚠️')+'</div>',iconSize:[26,26],iconAnchor:[13,13]});
  const coords=points=>(points||[]).map(p=>[p.latitude,p.longitude]);
@@ -61,7 +62,12 @@ const MAP_HTML = `<!DOCTYPE html>
    cameraLayer.clearLayers();(d.speedCameras||[]).forEach(c=>L.marker([c.latitude,c.longitude],{icon:cameraIcon}).addTo(cameraLayer).bindPopup('Cameră radar fixă OSM'+(c.maxspeed?' · '+c.maxspeed:'')));
    warningLayer.clearLayers();(d.roadWarnings||[]).forEach(w=>L.marker([w.latitude,w.longitude],{icon:warningIcon(w.kind)}).addTo(warningLayer).bindPopup(w.title));
    if(d.position){const p=[d.position.latitude,d.position.longitude];if(!truckMarker)truckMarker=L.marker(p,{icon:truckIcon,zIndexOffset:1000}).addTo(map);else truckMarker.setLatLng(p);
-    const el=truckMarker.getElement();if(el){const inner=el.querySelector('#truck-icon');if(inner)inner.style.transform='rotate('+(Number(d.gpsHeading)||0)+'deg)';}
+    let heading=Number(d.gpsHeading);
+    if(!(Number(d.gpsSpeedKmh)>2&&Number.isFinite(heading)&&heading>=0)&&d.routeCoords&&d.routeCoords.length>1){
+      let nearest=0,best=Infinity;d.routeCoords.forEach((point,index)=>{const dx=point.latitude-d.position.latitude,dy=point.longitude-d.position.longitude,dist=dx*dx+dy*dy;if(dist<best){best=dist;nearest=index;}});
+      const a=d.routeCoords[Math.min(nearest+1,d.routeCoords.length-1)];if(a&&nearest<d.routeCoords.length-1){const lat1=d.position.latitude*Math.PI/180,lat2=a.latitude*Math.PI/180,dlon=(a.longitude-d.position.longitude)*Math.PI/180;heading=(Math.atan2(Math.sin(dlon)*Math.cos(lat2),Math.cos(lat1)*Math.sin(lat2)-Math.sin(lat1)*Math.cos(lat2)*Math.cos(dlon))*180/Math.PI+360)%360;}
+    }
+    const el=truckMarker.getElement();if(el){const inner=el.querySelector('#truck-icon');if(inner&&Number.isFinite(heading))inner.style.transform='rotate('+heading+'deg)';}
     if(d.isDriving)map.setView(p,17,{animate:true});
    }else if(truckMarker){map.removeLayer(truckMarker);truckMarker=null;}
   }
@@ -159,7 +165,7 @@ export default function App() {
   }, []);
 
   useEffect(() => {
-    if (mapReady) sendMapCommand('update', {position, routeCoords, speedCameras, roadWarnings, isDriving, gpsHeading});
+    if (mapReady) sendMapCommand('update', {position, routeCoords, speedCameras, roadWarnings, isDriving, gpsHeading, gpsSpeedKmh});
   }, [mapReady, position, routeCoords, speedCameras, roadWarnings, isDriving, gpsHeading]);
 
   useEffect(() => {
