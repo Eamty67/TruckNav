@@ -853,19 +853,20 @@ const [showDrivingTimes, setShowDrivingTimes] = useState(false);
           </View>
 
           {isDriving && <View style={styles.navigationTop}>
-            <Text style={styles.navigationLabel}>NAVIGARE ACTIVĂ · CAMION</Text>
             <View style={styles.navigationDirection}>
               <Text style={styles.navigationArrow}>{navigationArrow(routeSteps[activeStepIndex]?.instruction || routeInstructions[0] || '')}</Text>
               <Text style={styles.navigationInstruction} numberOfLines={2}>{routeSteps[activeStepIndex]?.instruction || routeInstructions[0] || 'Urmează traseul albastru'}</Text>
             </View>
-            <Text style={styles.navigationMeta}>{routeSummary} · GPS activ</Text>
-            <TouchableOpacity style={[styles.soundToggle, voiceEnabled ? styles.soundOn : styles.soundOff]} onPress={toggleVoice}>
-              <Text style={styles.buttonText}>{voiceEnabled ? '🔊 SUNET PORNIT' : '🔇 SUNET OPRIT'}</Text>
-            </TouchableOpacity>
-            {routeOptions.length > 0 && <ScrollView horizontal showsHorizontalScrollIndicator={false} style={{marginTop:7}}>{routeOptions.map((option,index)=><TouchableOpacity key={option.id} onPress={()=>selectRoute(index)} style={{backgroundColor:selectedRouteIndex===index?'#16864A':'#34495e',padding:8,borderRadius:7,marginRight:6}}><Text style={styles.buttonText}>{option.label}</Text><Text style={{color:'#fff',fontSize:10}}>{option.summary}</Text></TouchableOpacity>)}</ScrollView>}
-            <TouchableOpacity style={styles.previewButton} onPress={exitFullScreen}>
-              <Text style={styles.buttonText}>IEȘIRE DIN ECRAN COMPLET</Text>
-            </TouchableOpacity>
+            <View style={styles.navigationBottomRow}>
+              <Text style={styles.navigationMeta}>{routeSummary} · GPS</Text>
+              <TouchableOpacity style={[styles.soundToggleCompact, voiceEnabled ? styles.soundOn : styles.soundOff]} onPress={toggleVoice}>
+                <Text style={styles.buttonText}>{voiceEnabled ? '🔊' : '🔇'}</Text>
+              </TouchableOpacity>
+              <TouchableOpacity style={styles.previewButtonCompact} onPress={exitFullScreen}>
+                <Text style={styles.buttonText}>⤢</Text>
+              </TouchableOpacity>
+            </View>
+            {routeOptions.length > 1 && <ScrollView horizontal showsHorizontalScrollIndicator={false} style={styles.routeChoicesCompact}>{routeOptions.map((option,index)=><TouchableOpacity key={option.id} onPress={()=>selectRoute(index)} style={[styles.routeChoiceCompact,{backgroundColor:selectedRouteIndex===index?'#16864A':'#34495e'}]}><Text style={styles.buttonText}>{index + 1}</Text></TouchableOpacity>)}</ScrollView>}
           </View>}
 
           {isDriving && <TouchableOpacity style={styles.stopTripButton} onPress={stopNavigation}>
@@ -930,13 +931,16 @@ const styles = StyleSheet.create({
   attributionText: {fontSize: 9, color: '#222'},
   gpsButtonContainer: {position: 'absolute', right: 14, top: 125},
   gpsButtonDriving: {top: 18},
-  navigationTop: {position: 'absolute', top: 8, left: 8, right: 64, backgroundColor: 'rgba(20,43,64,0.94)', padding: 8, borderRadius: 10, elevation: 8},
-  navigationLabel: {color: '#43D17D', fontWeight: 'bold', fontSize: 11, marginBottom: 5},
-  navigationDirection: {flexDirection: 'row', alignItems: 'center', minHeight: 44, gap: 9},
-  navigationArrow: {color: '#fff', backgroundColor: '#1674C5', borderRadius: 9, overflow: 'hidden', width: 44, height: 44, textAlign: 'center', textAlignVertical: 'center', fontSize: 31, fontWeight: 'bold'},
-  navigationInstruction: {color: '#fff', flex: 1, fontSize: 14, fontWeight: 'bold', lineHeight: 18},
-  navigationMeta: {color: '#8fd4ff', fontSize: 12, marginTop: 6},
-  previewButton: {alignSelf: 'flex-start', backgroundColor: '#34495e', padding: 8, borderRadius: 7, marginTop: 9},
+  navigationTop: {position: 'absolute', top: 7, left: 7, width: 230, maxWidth: '70%', backgroundColor: 'rgba(20,43,64,0.92)', padding: 5, borderRadius: 8, elevation: 8},
+  navigationDirection: {flexDirection: 'row', alignItems: 'center', minHeight: 36, gap: 6},
+  navigationArrow: {color: '#fff', backgroundColor: '#1674C5', borderRadius: 7, overflow: 'hidden', width: 36, height: 36, textAlign: 'center', textAlignVertical: 'center', fontSize: 25, fontWeight: 'bold'},
+  navigationInstruction: {color: '#fff', flex: 1, fontSize: 12, fontWeight: 'bold', lineHeight: 15},
+  navigationBottomRow: {flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginTop: 3, gap: 4},
+  navigationMeta: {color: '#8fd4ff', fontSize: 9, flex: 1, marginTop: 0},
+  soundToggleCompact: {paddingHorizontal: 6, paddingVertical: 2, borderRadius: 5},
+  previewButtonCompact: {backgroundColor: '#34495e', paddingHorizontal: 6, paddingVertical: 2, borderRadius: 5},
+  routeChoicesCompact: {maxHeight: 22, marginTop: 3},
+  routeChoiceCompact: {minWidth: 22, paddingHorizontal: 6, paddingVertical: 2, borderRadius: 4, marginRight: 4},
   stopTripButton: {position: 'absolute', bottom: 22, left: 18, right: 18, backgroundColor: '#B83232', padding: 16, borderRadius: 12, elevation: 8},
   blueButton: {backgroundColor: '#1674C5', padding: 12, borderRadius: 8, marginTop: 6},
   gpsButton: {backgroundColor: '#fff', padding: 13, borderRadius: 30, elevation: 5},
