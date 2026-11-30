@@ -780,10 +780,10 @@ const [showDrivingTimes, setShowDrivingTimes] = useState(false);
               placeholderTextColor="#888"
               value={destination}
               onChangeText={setDestination}
-              onSubmitEditing={calculateRoute}
+              onSubmitEditing={() => calculateRoute()}
               returnKeyType="search"
             />
-            <TouchableOpacity style={styles.searchButton} onPress={calculateRoute} disabled={loading}>
+            <TouchableOpacity style={styles.searchButton} onPress={() => calculateRoute()} disabled={loading}>
               {loading ? <ActivityIndicator color="#fff" /> : <Text style={styles.buttonText}>TRASEU</Text>}
             </TouchableOpacity>
           </View>}
@@ -865,7 +865,7 @@ const [showDrivingTimes, setShowDrivingTimes] = useState(false);
                   <Text style={styles.buttonText}>▶ START CURSĂ</Text>
                 </TouchableOpacity>
               ) : (
-                <TouchableOpacity style={[styles.greenButton, styles.halfButton]} onPress={calculateRoute} disabled={loading}>
+                <TouchableOpacity style={[styles.greenButton, styles.halfButton]} onPress={() => calculateRoute()} disabled={loading}>
                   <Text style={styles.buttonText}>CALCULEAZĂ</Text>
                 </TouchableOpacity>
               )}
