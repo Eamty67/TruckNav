@@ -278,7 +278,7 @@ const [showDrivingTimes, setShowDrivingTimes] = useState(false);
     if (!isDriving || !position || roadWarnings.length === 0) return;
     const warning = roadWarnings.find(item =>
       !announcedWarningsRef.current.has(item.id) &&
-      distanceMeters(position, item) <= 115 && distanceMeters(position, item) >= 55
+      distanceMeters(position, item) <= 120
     );
     if (!warning) return;
     announcedWarningsRef.current.add(warning.id);
