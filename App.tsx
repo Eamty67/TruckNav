@@ -573,6 +573,7 @@ export default function App() {
     setRouteSummary(option.summary);
     setRouteInstructions(option.instructions);
     if (navigation) {
+      lastBackgroundRouteJsonRef.current = JSON.stringify(option.coords);
       routeCoordsRef.current = option.coords;
       loadSpeedCameras(option.coords);
       if (previewTarget) NativeModules.DrivingTracking?.setNavigationRoute?.(JSON.stringify(option.coords), previewTarget.latitude, previewTarget.longitude, JSON.stringify(truck));
@@ -586,6 +587,7 @@ export default function App() {
       return;
     }
     routeCoordsRef.current = option.coords;
+    lastBackgroundRouteJsonRef.current = JSON.stringify(option.coords);
     destinationCoordsRef.current = previewTarget;
     navigationRef.current = true;
     offRouteCountRef.current = 0;
