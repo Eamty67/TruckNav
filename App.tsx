@@ -4,7 +4,7 @@ import {
   Alert, ScrollView, Keyboard, Linking, ActivityIndicator,
   PermissionsAndroid, Platform, NativeModules, StatusBar
 } from 'react-native';
-import MapView, {AnimatedRegion, Marker, Polyline, UrlTile} from 'react-native-maps';
+import MapView, {Marker, Polyline, UrlTile} from 'react-native-maps';
 import Geolocation from '@react-native-community/geolocation';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import DrivingTimes from './DrivingTimes';
@@ -20,21 +20,6 @@ type TruckSettings = {
 type SavedDestination = {id: string; name: string};
 type SpeedCamera = {id: string; latitude: number; longitude: number; maxspeed?: string};
 type RouteStep = {instruction: string; coordinate: Coordinates};
-type TrafficFeature = {id: string; latitude: number; longitude: number; kind: 'SEMAFOR' | 'INDICATOR'; label: string; distance?: number};
-
-function trafficVoiceMessage(feature: TrafficFeature): string {
-  const label = feature.label.toUpperCase();
-  if (label.includes('SEMAFOR')) return 'Atenție, semafor în față. Respectă culoarea semaforului. La roșu oprește înainte de linia de oprire. La galben oprește dacă poți face acest lucru în siguranță.';
-  if (label.includes('STOP')) return 'Atenție, indicator STOP. Oprește complet înainte de linia de oprire sau, dacă nu există, înainte de intersecție. Acordă prioritate și pornește numai când este sigur.';
-  if (label.includes('CEDEAZĂ') || label.includes('CEDEAZA')) return 'Atenție, Cedează trecerea. Redu viteza și acordă prioritate vehiculelor care au acest drept. Oprește dacă este necesar.';
-  if (label.includes('LIMITĂ') || label.includes('LIMITA')) return `Atenție, ${feature.label.replace(/^LIMITĂ/i, 'limită de viteză')}. Adaptează viteza și nu depăși limita indicată.`;
-  if (label.includes('NO ENTRY') || label.includes('NO_ENTRY') || label.includes('INTERZIS')) return 'Atenție, acces interzis. Nu intra pe acest sector de drum.';
-  if (label.includes('NO PARKING') || label.includes('NO_PARKING')) return 'Atenție, oprirea sau staționarea poate fi restricționată. Verifică indicatorul și respectă interdicția.';
-  if (label.includes('ROUNDABOUT') || label.includes('GIRATOR')) return 'Atenție, sens giratoriu. Redu viteza, respectă indicatoarele și acordă prioritate conform semnalizării.';
-  if (label.includes('RAILWAY') || label.includes('CALE_FERATĂ')) return 'Atenție, trecere la nivel cu calea ferată. Redu viteza, respectă semnalele și oprește dacă semnalizarea o impune.';
-  if (label.includes('INDICATOR:')) return `Atenție, urmează ${feature.label.replace(/^INDICATOR:\s*/i, '').replace(/_/g, ' ')}. Citește indicatorul și respectă obligația sau restricția indicată.`;
-  return 'Atenție, indicator rutier în față. Verifică semnul și respectă obligația indicată.';
-}
 
 const INITIAL_REGION = {
   latitude: 44.4268,
@@ -80,44 +65,6 @@ function distanceMeters(a: Coordinates, b: Coordinates): number {
   return 6371000 * 2 * Math.atan2(Math.sqrt(h), Math.sqrt(1 - h));
 }
 
-type RouteMatch = {coordinate: Coordinates; heading: number; distance: number};
-
-function snapToRoute(position: Coordinates, route: Coordinates[]): RouteMatch | null {
-  if (route.length < 2) return null;
-  const toRadians = (value: number) => value * Math.PI / 180;
-  let best: RouteMatch | null = null;
-  const latitudeScale = 111320;
-  const longitudeScale = 111320 * Math.cos(toRadians(position.latitude));
-
-  for (let i = 0; i < route.length - 1; i++) {
-    const a = route[i];
-    const b = route[i + 1];
-    const ax = (a.longitude - position.longitude) * longitudeScale;
-    const ay = (a.latitude - position.latitude) * latitudeScale;
-    const bx = (b.longitude - position.longitude) * longitudeScale;
-    const by = (b.latitude - position.latitude) * latitudeScale;
-    const dx = bx - ax;
-    const dy = by - ay;
-    const lengthSquared = dx * dx + dy * dy;
-    const t = lengthSquared > 0 ? Math.max(0, Math.min(1, -(ax * dx + ay * dy) / lengthSquared)) : 0;
-    const projected = {
-      latitude: a.latitude + (b.latitude - a.latitude) * t,
-      longitude: a.longitude + (b.longitude - a.longitude) * t,
-    };
-    const distance = distanceMeters(position, projected);
-    if (!best || distance < best.distance) {
-      const lat1 = toRadians(a.latitude);
-      const lat2 = toRadians(b.latitude);
-      const dLon = toRadians(b.longitude - a.longitude);
-      const y = Math.sin(dLon) * Math.cos(lat2);
-      const x = Math.cos(lat1) * Math.sin(lat2) - Math.sin(lat1) * Math.cos(lat2) * Math.cos(dLon);
-      const heading = (Math.atan2(y, x) * 180 / Math.PI + 360) % 360;
-      best = {coordinate: projected, heading, distance};
-    }
-  }
-  return best && best.distance <= 70 ? best : null;
-}
-
 function numberOrThrow(value: string, label: string): number {
   const parsed = Number(String(value).replace(',', '.'));
   if (!Number.isFinite(parsed) || parsed <= 0) {
@@ -129,10 +76,6 @@ function numberOrThrow(value: string, label: string): number {
 export default function App() {
   const mapRef = useRef<any>(null);
   const watchRef = useRef<number | null>(null);
-  const truckAnimatedCoordinate = useRef(new AnimatedRegion({
-    latitude: INITIAL_REGION.latitude,
-    longitude: INITIAL_REGION.longitude,
-  })).current;
 
   const [position, setPosition] = useState<Coordinates | null>(null);
   const [gpsSpeedKmh, setGpsSpeedKmh] = useState<number | null>(null);
@@ -150,11 +93,6 @@ export default function App() {
   const [routeInstructions, setRouteInstructions] = useState<string[]>([]);
   const [routeSteps, setRouteSteps] = useState<RouteStep[]>([]);
   const [activeStepIndex, setActiveStepIndex] = useState(0);
-  const [trafficFeatures, setTrafficFeatures] = useState<TrafficFeature[]>([]);
-  const [activeTrafficIndex, setActiveTrafficIndex] = useState(0);
-  const [voiceEnabled, setVoiceEnabled] = useState(true);
-  const lastAnnouncedTrafficId = useRef<string | null>(null);
-  const announcedTrafficStage = useRef(0);
   const [speedCameras, setSpeedCameras] = useState<SpeedCamera[]>([]);
   const [routeSpeedLimits, setRouteSpeedLimits] = useState<string[]>([]);
   const [savedDestinations, setSavedDestinations] = useState<SavedDestination[]>([]);
@@ -168,6 +106,7 @@ export default function App() {
 
   useEffect(() => {
     loadSettings();
+    requestGPS();
     return () => {
       if (watchRef.current !== null) Geolocation.clearWatch(watchRef.current);
     };
@@ -191,46 +130,9 @@ export default function App() {
   }, [isDriving, position, routeSteps, activeStepIndex]);
 
   useEffect(() => {
-    if (!isDriving || !position || trafficFeatures.length === 0) return;
-    const next = trafficFeatures[activeTrafficIndex];
-    if (!next) return;
-    const distance = distanceMeters(position, next);
-    if (lastAnnouncedTrafficId.current !== next.id) {
-      lastAnnouncedTrafficId.current = next.id;
-      announcedTrafficStage.current = 0;
-    }
-    if (voiceEnabled && distance <= 300 && announcedTrafficStage.current < 1) {
-      NativeModules.TrafficVoice?.speak(trafficVoiceMessage(next));
-      announcedTrafficStage.current = 1;
-    }
-    if (voiceEnabled && distance <= 80 && announcedTrafficStage.current < 2) {
-      NativeModules.TrafficVoice?.speak(`În aproximativ 80 de metri: ${trafficVoiceMessage(next)}`);
-      announcedTrafficStage.current = 2;
-    }
-    if (distance < 15 && activeTrafficIndex < trafficFeatures.length - 1) {
-      setActiveTrafficIndex(index => Math.min(index + 1, trafficFeatures.length - 1));
-    }
-  }, [isDriving, position, trafficFeatures, activeTrafficIndex, voiceEnabled]);
-
-  useEffect(() => {
-    if (!position) return;
-    const match = isDriving ? snapToRoute(position, routeCoords) : null;
-    const target = match?.coordinate ?? position;
-    truckAnimatedCoordinate.timing({
-      latitude: target.latitude,
-      longitude: target.longitude,
-      duration: isDriving ? 1400 : 450,
-      useNativeDriver: false,
-    }).start();
-  }, [position, routeCoords, isDriving, truckAnimatedCoordinate]);
-
-  useEffect(() => {
     if (!isDriving || !mapReady || !position) return;
-    const match = snapToRoute(position, routeCoords);
-    const center = match?.coordinate ?? position;
-    const heading = match?.heading ?? gpsHeading;
-    mapRef.current?.animateCamera({center, zoom: 17, pitch: 48, heading}, {duration: 1300});
-  }, [isDriving, mapReady, position, gpsHeading, routeCoords]);
+    mapRef.current?.animateCamera({center: position, zoom: 17, pitch: 48, heading: gpsHeading}, {duration: 900});
+  }, [isDriving, mapReady, position, gpsHeading]);
 
   useEffect(() => {
     if (mapReady && routeCoords.length >= 2) {
@@ -246,28 +148,15 @@ export default function App() {
 
   async function loadSettings() {
     try {
-      const [savedTruck, savedPlaces, savedVoice] = await Promise.all([
+      const [savedTruck, savedPlaces] = await Promise.all([
         AsyncStorage.getItem('truck_settings'),
         AsyncStorage.getItem('saved_destinations'),
-        AsyncStorage.getItem('voice_announcements'),
       ]);
       await AsyncStorage.removeItem('here_api_key');
       if (savedTruck) setTruck({...truck, ...JSON.parse(savedTruck)});
       if (savedPlaces) setSavedDestinations(JSON.parse(savedPlaces));
-      if (savedVoice !== null) setVoiceEnabled(savedVoice !== 'false');
     } catch (error) {
       console.log('Eroare la încărcarea setărilor:', error);
-    }
-  }
-
-  async function toggleVoiceAnnouncements() {
-    const next = !voiceEnabled;
-    setVoiceEnabled(next);
-    try {
-      await AsyncStorage.setItem('voice_announcements', String(next));
-      if (!next) NativeModules.TrafficVoice?.stop();
-    } catch (error) {
-      console.log('Setarea anunțurilor vocale nu a putut fi salvată:', error);
     }
   }
 
@@ -292,8 +181,12 @@ export default function App() {
       }
     }
 
-    // Nu pornim un serviciu Android în fundal la simpla cerere GPS.
-    // Acesta va fi folosit doar din funcția dedicată de monitorizare a timpilor.
+    try {
+      await NativeModules.DrivingTracking?.start();
+    } catch (trackingError) {
+      console.log('Serviciul GPS în fundal nu a pornit:', trackingError);
+    }
+
     Geolocation.getCurrentPosition(
       location => {
         const coords = {
@@ -373,59 +266,6 @@ export default function App() {
     } catch (error) {
       console.log('Camere radar OSM indisponibile:', error);
       setSpeedCameras([]);
-    }
-  }
-
-  async function loadTrafficFeatures(points: Coordinates[]) {
-    setTrafficFeatures([]);
-    setActiveTrafficIndex(0);
-    if (points.length < 2) return;
-    const south = Math.max(43.3, Math.min(...points.map(p => p.latitude)) - 0.008);
-    const north = Math.min(48.4, Math.max(...points.map(p => p.latitude)) + 0.008);
-    const west = Math.max(20.2, Math.min(...points.map(p => p.longitude)) - 0.01);
-    const east = Math.min(29.9, Math.max(...points.map(p => p.longitude)) + 0.01);
-    if (south >= north || west >= east) return;
-    const query = `[out:json][timeout:25];(node["highway"="traffic_signals"](${south},${west},${north},${east});node["traffic_sign"](${south},${west},${north},${east});node["highway"="stop"](${south},${west},${north},${east});node["highway"="give_way"](${south},${west},${north},${east});node["maxspeed"](${south},${west},${north},${east}););out body;`;
-    try {
-      const response = await fetch(OVERPASS_URL, {
-        method: 'POST',
-        headers: {'Content-Type': 'application/x-www-form-urlencoded; charset=UTF-8'},
-        body: `data=${encodeURIComponent(query)}`,
-      });
-      if (!response.ok) throw new Error(`Overpass HTTP ${response.status}`);
-      const data = await response.json();
-      const features: TrafficFeature[] = (data.elements || []).map((item: any) => {
-        const tags = item.tags || {};
-        const isSignal = tags.highway === 'traffic_signals';
-        let label = isSignal ? 'SEMAFOR' : tags.highway === 'stop' ? 'STOP' : tags.highway === 'give_way' ? 'CEDEAZĂ TRECEREA' : tags.maxspeed ? `LIMITĂ ${tags.maxspeed}` : tags.traffic_sign ? `INDICATOR: ${String(tags.traffic_sign).replace(/_/g, ' ')}` : 'INDICATOR';
-        return {
-          id: String(item.id),
-          latitude: Number(item.lat),
-          longitude: Number(item.lon),
-          kind: isSignal ? 'SEMAFOR' : 'INDICATOR',
-          label,
-        } as TrafficFeature;
-      }).filter((item: TrafficFeature) =>
-        Number.isFinite(item.latitude) && Number.isFinite(item.longitude) &&
-        points.some(point => distanceMeters(point, item) <= 65)
-      );
-      const routePosition = (feature: TrafficFeature) => {
-        let bestIndex = 0;
-        let bestDistance = Number.POSITIVE_INFINITY;
-        points.forEach((point, index) => {
-          const distance = distanceMeters(point, feature);
-          if (distance < bestDistance) {
-            bestDistance = distance;
-            bestIndex = index;
-          }
-        });
-        return bestIndex;
-      };
-      features.sort((a, b) => routePosition(a) - routePosition(b));
-      setTrafficFeatures(features);
-    } catch (error) {
-      console.log('Indicatoare/semafoare OSM indisponibile:', error);
-      setTrafficFeatures([]);
     }
   }
 
@@ -525,7 +365,6 @@ export default function App() {
       setRouteSpeedLimits(['Valhalla / OpenStreetMap · datele de viteză pot fi incomplete']);
       setNavigation(true);
       loadSpeedCameras(validPoints);
-      loadTrafficFeatures(validPoints);
       requestAnimationFrame(() => {
         mapRef.current?.fitToCoordinates(validPoints, {
           edgePadding: {top: 80, right: 55, bottom: 240, left: 55},
@@ -549,9 +388,6 @@ export default function App() {
       return;
     }
     setActiveStepIndex(0);
-    setActiveTrafficIndex(0);
-    lastAnnouncedTrafficId.current = null;
-    announcedTrafficStage.current = 0;
     setIsDriving(true);
     setNavigation(true);
     requestAnimationFrame(() => {
@@ -601,8 +437,6 @@ export default function App() {
     setRouteInstructions([]);
     setRouteSteps([]);
     setActiveStepIndex(0);
-    setTrafficFeatures([]);
-    setActiveTrafficIndex(0);
     setSpeedCameras([]);
     setRouteSpeedLimits([]);
   }
@@ -648,10 +482,6 @@ export default function App() {
         <ScrollView style={styles.settings} keyboardShouldPersistTaps="handled">
           <Text style={styles.sectionTitle}>DATE CAMION · RUTARE GRATUITĂ VALHALLA</Text>
           <Text style={styles.helpText}>Fără cheie API și fără card. Traseele folosesc datele OpenStreetMap; restricțiile pot fi incomplete și trebuie verificate cu indicatoarele rutiere.</Text>
-          <TouchableOpacity style={[styles.voiceButton, voiceEnabled ? styles.voiceOn : styles.voiceOff]} onPress={toggleVoiceAnnouncements}>
-            <Text style={styles.buttonText}>🔊 ANUNȚURI VOCALE: {voiceEnabled ? 'PORNITE' : 'OPRITE'}</Text>
-          </TouchableOpacity>
-          <Text style={styles.helpText}>Vocea anunță semaforul, STOP, Cedează trecerea și limitele de viteză, de regulă de la aproximativ 300 m și repetă avertizarea la 80 m. Disponibilitatea indicatoarelor depinde de datele OpenStreetMap.</Text>
           {truckFields.map(({field, label, suffix}) => (
             <View key={field}>
               <Text style={styles.label}>{label} ({suffix})</Text>
@@ -718,11 +548,11 @@ export default function App() {
               tileSize={256}
             />
             {position && (
-              <Marker.Animated coordinate={truckAnimatedCoordinate} title="CAMIONUL MEU · POZIȚIE GPS" description="Poziția actuală a camionului · aliniată pe traseu" anchor={{x: 0.5, y: 0.5}} zIndex={1000}>
-                <View style={[styles.truckMarker, {transform: [{rotate: `${snapToRoute(position, routeCoords)?.heading ?? gpsHeading}deg`}]}]}>
+              <Marker coordinate={position} title="CAMIONUL MEU · POZIȚIE GPS" description="Poziția actuală a camionului" anchor={{x: 0.5, y: 0.5}} zIndex={1000}>
+                <View style={styles.truckMarker}>
                   <Text style={styles.truckMarkerText}>🚛</Text>
                 </View>
-              </Marker.Animated>
+              </Marker>
             )}
             {routeCoords.length > 1 && (
               <>
@@ -750,9 +580,6 @@ export default function App() {
                 />
               </>
             )}
-            {isDriving && trafficFeatures[activeTrafficIndex] && (
-              <Marker coordinate={{latitude: trafficFeatures[activeTrafficIndex].latitude, longitude: trafficFeatures[activeTrafficIndex].longitude}} title={trafficFeatures[activeTrafficIndex].label} description="Date OpenStreetMap · pot fi incomplete" pinColor={trafficFeatures[activeTrafficIndex].kind === 'SEMAFOR' ? 'orange' : 'yellow'} />
-            )}
             {speedCameras.map(camera => (
               <Marker key={camera.id} coordinate={{latitude: camera.latitude, longitude: camera.longitude}} title="Cameră radar fixă (OpenStreetMap)" description={camera.maxspeed ? `Limită mapată: ${camera.maxspeed}` : 'Limită de viteză neprecizată'} pinColor="red" />
             ))}
@@ -771,10 +598,6 @@ export default function App() {
             <Text style={styles.navigationLabel}>NAVIGARE ACTIVĂ · CAMION</Text>
             <Text style={styles.navigationInstruction}>{routeSteps[activeStepIndex]?.instruction || routeInstructions[0] || 'Urmează traseul albastru'}</Text>
             <Text style={styles.navigationMeta}>{routeSummary} · GPS activ</Text>
-            {trafficFeatures[activeTrafficIndex] && <View style={styles.trafficAlert}>
-              <Text style={styles.trafficAlertTitle}>{trafficFeatures[activeTrafficIndex].kind === 'SEMAFOR' ? '🚦 SEMAFOR ÎN FAȚĂ' : '⚠ INDICATOR ÎN FAȚĂ'}</Text>
-              <Text style={styles.trafficAlertText}>{trafficFeatures[activeTrafficIndex].label} · {Math.max(0, Math.round(distanceMeters(position || trafficFeatures[activeTrafficIndex], trafficFeatures[activeTrafficIndex])))} m</Text>
-            </View>}
             <TouchableOpacity style={styles.previewButton} onPress={exitFullScreen}>
               <Text style={styles.buttonText}>IEȘIRE DIN ECRAN COMPLET</Text>
             </TouchableOpacity>
@@ -845,12 +668,6 @@ const styles = StyleSheet.create({
   navigationLabel: {color: '#43D17D', fontWeight: 'bold', fontSize: 11, marginBottom: 5},
   navigationInstruction: {color: '#fff', fontSize: 17, fontWeight: 'bold', lineHeight: 23},
   navigationMeta: {color: '#8fd4ff', fontSize: 12, marginTop: 6},
-  trafficAlert: {backgroundColor: '#FFF1C2', padding: 8, borderRadius: 8, marginTop: 8},
-  voiceButton: {padding: 13, borderRadius: 8, marginVertical: 8},
-  voiceOn: {backgroundColor: '#16864A'},
-  voiceOff: {backgroundColor: '#7A3434'},
-  trafficAlertTitle: {color: '#7A3E00', fontSize: 12, fontWeight: 'bold'},
-  trafficAlertText: {color: '#4B3515', fontSize: 12, marginTop: 3},
   previewButton: {alignSelf: 'flex-start', backgroundColor: '#34495e', padding: 8, borderRadius: 7, marginTop: 9},
   stopTripButton: {position: 'absolute', bottom: 22, left: 18, right: 18, backgroundColor: '#B83232', padding: 16, borderRadius: 12, elevation: 8},
   blueButton: {backgroundColor: '#1674C5', padding: 12, borderRadius: 8, marginTop: 6},
