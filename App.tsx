@@ -4,7 +4,7 @@ import {
   Alert, ScrollView, Keyboard, Linking, ActivityIndicator,
   PermissionsAndroid, Platform, NativeModules, StatusBar
 } from 'react-native';
-import MapView, {Marker, Polyline, UrlTile} from 'react-native-maps';
+import MapView, {AnimatedRegion, Marker, Polyline, UrlTile} from 'react-native-maps';
 import Geolocation from '@react-native-community/geolocation';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import DrivingTimes from './DrivingTimes';
@@ -80,6 +80,44 @@ function distanceMeters(a: Coordinates, b: Coordinates): number {
   return 6371000 * 2 * Math.atan2(Math.sqrt(h), Math.sqrt(1 - h));
 }
 
+type RouteMatch = {coordinate: Coordinates; heading: number; distance: number};
+
+function snapToRoute(position: Coordinates, route: Coordinates[]): RouteMatch | null {
+  if (route.length < 2) return null;
+  const toRadians = (value: number) => value * Math.PI / 180;
+  let best: RouteMatch | null = null;
+  const latitudeScale = 111320;
+  const longitudeScale = 111320 * Math.cos(toRadians(position.latitude));
+
+  for (let i = 0; i < route.length - 1; i++) {
+    const a = route[i];
+    const b = route[i + 1];
+    const ax = (a.longitude - position.longitude) * longitudeScale;
+    const ay = (a.latitude - position.latitude) * latitudeScale;
+    const bx = (b.longitude - position.longitude) * longitudeScale;
+    const by = (b.latitude - position.latitude) * latitudeScale;
+    const dx = bx - ax;
+    const dy = by - ay;
+    const lengthSquared = dx * dx + dy * dy;
+    const t = lengthSquared > 0 ? Math.max(0, Math.min(1, -(ax * dx + ay * dy) / lengthSquared)) : 0;
+    const projected = {
+      latitude: a.latitude + (b.latitude - a.latitude) * t,
+      longitude: a.longitude + (b.longitude - a.longitude) * t,
+    };
+    const distance = distanceMeters(position, projected);
+    if (!best || distance < best.distance) {
+      const lat1 = toRadians(a.latitude);
+      const lat2 = toRadians(b.latitude);
+      const dLon = toRadians(b.longitude - a.longitude);
+      const y = Math.sin(dLon) * Math.cos(lat2);
+      const x = Math.cos(lat1) * Math.sin(lat2) - Math.sin(lat1) * Math.cos(lat2) * Math.cos(dLon);
+      const heading = (Math.atan2(y, x) * 180 / Math.PI + 360) % 360;
+      best = {coordinate: projected, heading, distance};
+    }
+  }
+  return best && best.distance <= 70 ? best : null;
+}
+
 function numberOrThrow(value: string, label: string): number {
   const parsed = Number(String(value).replace(',', '.'));
   if (!Number.isFinite(parsed) || parsed <= 0) {
@@ -91,6 +129,10 @@ function numberOrThrow(value: string, label: string): number {
 export default function App() {
   const mapRef = useRef<any>(null);
   const watchRef = useRef<number | null>(null);
+  const truckAnimatedCoordinate = useRef(new AnimatedRegion({
+    latitude: INITIAL_REGION.latitude,
+    longitude: INITIAL_REGION.longitude,
+  })).current;
 
   const [position, setPosition] = useState<Coordinates | null>(null);
   const [gpsSpeedKmh, setGpsSpeedKmh] = useState<number | null>(null);
@@ -171,9 +213,24 @@ export default function App() {
   }, [isDriving, position, trafficFeatures, activeTrafficIndex, voiceEnabled]);
 
   useEffect(() => {
+    if (!position) return;
+    const match = isDriving ? snapToRoute(position, routeCoords) : null;
+    const target = match?.coordinate ?? position;
+    truckAnimatedCoordinate.timing({
+      latitude: target.latitude,
+      longitude: target.longitude,
+      duration: isDriving ? 1400 : 450,
+      useNativeDriver: false,
+    }).start();
+  }, [position, routeCoords, isDriving, truckAnimatedCoordinate]);
+
+  useEffect(() => {
     if (!isDriving || !mapReady || !position) return;
-    mapRef.current?.animateCamera({center: position, zoom: 17, pitch: 48, heading: gpsHeading}, {duration: 900});
-  }, [isDriving, mapReady, position, gpsHeading]);
+    const match = snapToRoute(position, routeCoords);
+    const center = match?.coordinate ?? position;
+    const heading = match?.heading ?? gpsHeading;
+    mapRef.current?.animateCamera({center, zoom: 17, pitch: 48, heading}, {duration: 1300});
+  }, [isDriving, mapReady, position, gpsHeading, routeCoords]);
 
   useEffect(() => {
     if (mapReady && routeCoords.length >= 2) {
@@ -661,11 +718,11 @@ export default function App() {
               tileSize={256}
             />
             {position && (
-              <Marker coordinate={position} title="CAMIONUL MEU · POZIȚIE GPS" description="Poziția actuală a camionului" anchor={{x: 0.5, y: 0.5}} zIndex={1000}>
-                <View style={styles.truckMarker}>
+              <Marker.Animated coordinate={truckAnimatedCoordinate} title="CAMIONUL MEU · POZIȚIE GPS" description="Poziția actuală a camionului · aliniată pe traseu" anchor={{x: 0.5, y: 0.5}} zIndex={1000}>
+                <View style={[styles.truckMarker, {transform: [{rotate: `${snapToRoute(position, routeCoords)?.heading ?? gpsHeading}deg`}]}]}>
                   <Text style={styles.truckMarkerText}>🚛</Text>
                 </View>
-              </Marker>
+              </Marker.Animated>
             )}
             {routeCoords.length > 1 && (
               <>
