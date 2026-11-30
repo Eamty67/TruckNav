@@ -115,8 +115,8 @@ class DrivingTrackingModule(private val context: ReactApplicationContext) : Reac
     try {
       context.getSharedPreferences("trucknav_navigation", 0).edit()
         .putString("route_json", routeJson)
-        .putDouble("target_lat", targetLat)
-        .putDouble("target_lon", targetLon)
+        .putString("target_lat", targetLat.toString())
+        .putString("target_lon", targetLon.toString())
         .putString("truck_json", truckJson)
         .putBoolean("active", true)
         .putLong("last_reroute_at", 0L)
