@@ -22,6 +22,20 @@ type SpeedCamera = {id: string; latitude: number; longitude: number; maxspeed?: 
 type RouteStep = {instruction: string; coordinate: Coordinates};
 type TrafficFeature = {id: string; latitude: number; longitude: number; kind: 'SEMAFOR' | 'INDICATOR'; label: string; distance?: number};
 
+function trafficVoiceMessage(feature: TrafficFeature): string {
+  const label = feature.label.toUpperCase();
+  if (label.includes('SEMAFOR')) return 'Atenție, semafor în față. Respectă culoarea semaforului. La roșu oprește înainte de linia de oprire. La galben oprește dacă poți face acest lucru în siguranță.';
+  if (label.includes('STOP')) return 'Atenție, indicator STOP. Oprește complet înainte de linia de oprire sau, dacă nu există, înainte de intersecție. Acordă prioritate și pornește numai când este sigur.';
+  if (label.includes('CEDEAZĂ') || label.includes('CEDEAZA')) return 'Atenție, Cedează trecerea. Redu viteza și acordă prioritate vehiculelor care au acest drept. Oprește dacă este necesar.';
+  if (label.includes('LIMITĂ') || label.includes('LIMITA')) return `Atenție, ${feature.label.replace(/^LIMITĂ/i, 'limită de viteză')}. Adaptează viteza și nu depăși limita indicată.`;
+  if (label.includes('NO ENTRY') || label.includes('NO_ENTRY') || label.includes('INTERZIS')) return 'Atenție, acces interzis. Nu intra pe acest sector de drum.';
+  if (label.includes('NO PARKING') || label.includes('NO_PARKING')) return 'Atenție, oprirea sau staționarea poate fi restricționată. Verifică indicatorul și respectă interdicția.';
+  if (label.includes('ROUNDABOUT') || label.includes('GIRATOR')) return 'Atenție, sens giratoriu. Redu viteza, respectă indicatoarele și acordă prioritate conform semnalizării.';
+  if (label.includes('RAILWAY') || label.includes('CALE_FERATĂ')) return 'Atenție, trecere la nivel cu calea ferată. Redu viteza, respectă semnalele și oprește dacă semnalizarea o impune.';
+  if (label.includes('INDICATOR:')) return `Atenție, urmează ${feature.label.replace(/^INDICATOR:\s*/i, '').replace(/_/g, ' ')}. Citește indicatorul și respectă obligația sau restricția indicată.`;
+  return 'Atenție, indicator rutier în față. Verifică semnul și respectă obligația indicată.';
+}
+
 const INITIAL_REGION = {
   latitude: 44.4268,
   longitude: 26.1025,
@@ -96,6 +110,9 @@ export default function App() {
   const [activeStepIndex, setActiveStepIndex] = useState(0);
   const [trafficFeatures, setTrafficFeatures] = useState<TrafficFeature[]>([]);
   const [activeTrafficIndex, setActiveTrafficIndex] = useState(0);
+  const [voiceEnabled, setVoiceEnabled] = useState(true);
+  const lastAnnouncedTrafficId = useRef<string | null>(null);
+  const announcedTrafficStage = useRef(0);
   const [speedCameras, setSpeedCameras] = useState<SpeedCamera[]>([]);
   const [routeSpeedLimits, setRouteSpeedLimits] = useState<string[]>([]);
   const [savedDestinations, setSavedDestinations] = useState<SavedDestination[]>([]);
@@ -135,10 +152,24 @@ export default function App() {
   useEffect(() => {
     if (!isDriving || !position || trafficFeatures.length === 0) return;
     const next = trafficFeatures[activeTrafficIndex];
-    if (next && distanceMeters(position, next) < 28 && activeTrafficIndex < trafficFeatures.length - 1) {
+    if (!next) return;
+    const distance = distanceMeters(position, next);
+    if (lastAnnouncedTrafficId.current !== next.id) {
+      lastAnnouncedTrafficId.current = next.id;
+      announcedTrafficStage.current = 0;
+    }
+    if (voiceEnabled && distance <= 300 && announcedTrafficStage.current < 1) {
+      NativeModules.TrafficVoice?.speak(trafficVoiceMessage(next));
+      announcedTrafficStage.current = 1;
+    }
+    if (voiceEnabled && distance <= 80 && announcedTrafficStage.current < 2) {
+      NativeModules.TrafficVoice?.speak(`În aproximativ 80 de metri: ${trafficVoiceMessage(next)}`);
+      announcedTrafficStage.current = 2;
+    }
+    if (distance < 15 && activeTrafficIndex < trafficFeatures.length - 1) {
       setActiveTrafficIndex(index => Math.min(index + 1, trafficFeatures.length - 1));
     }
-  }, [isDriving, position, trafficFeatures, activeTrafficIndex]);
+  }, [isDriving, position, trafficFeatures, activeTrafficIndex, voiceEnabled]);
 
   useEffect(() => {
     if (!isDriving || !mapReady || !position) return;
@@ -162,12 +193,25 @@ export default function App() {
       const [savedTruck, savedPlaces] = await Promise.all([
         AsyncStorage.getItem('truck_settings'),
         AsyncStorage.getItem('saved_destinations'),
+        AsyncStorage.getItem('voice_announcements'),
       ]);
       await AsyncStorage.removeItem('here_api_key');
       if (savedTruck) setTruck({...truck, ...JSON.parse(savedTruck)});
       if (savedPlaces) setSavedDestinations(JSON.parse(savedPlaces));
+      if (arguments.length >= 0) setVoiceEnabled(arguments[0] !== 'false');
     } catch (error) {
       console.log('Eroare la încărcarea setărilor:', error);
+    }
+  }
+
+  async function toggleVoiceAnnouncements() {
+    const next = !voiceEnabled;
+    setVoiceEnabled(next);
+    try {
+      await AsyncStorage.setItem('voice_announcements', String(next));
+      if (!next) NativeModules.TrafficVoice?.stop();
+    } catch (error) {
+      console.log('Setarea anunțurilor vocale nu a putut fi salvată:', error);
     }
   }
 
@@ -454,6 +498,8 @@ export default function App() {
     }
     setActiveStepIndex(0);
     setActiveTrafficIndex(0);
+    lastAnnouncedTrafficId.current = null;
+    announcedTrafficStage.current = 0;
     setIsDriving(true);
     setNavigation(true);
     requestAnimationFrame(() => {
@@ -550,6 +596,10 @@ export default function App() {
         <ScrollView style={styles.settings} keyboardShouldPersistTaps="handled">
           <Text style={styles.sectionTitle}>DATE CAMION · RUTARE GRATUITĂ VALHALLA</Text>
           <Text style={styles.helpText}>Fără cheie API și fără card. Traseele folosesc datele OpenStreetMap; restricțiile pot fi incomplete și trebuie verificate cu indicatoarele rutiere.</Text>
+          <TouchableOpacity style={[styles.voiceButton, voiceEnabled ? styles.voiceOn : styles.voiceOff]} onPress={toggleVoiceAnnouncements}>
+            <Text style={styles.buttonText}>🔊 ANUNȚURI VOCALE: {voiceEnabled ? 'PORNITE' : 'OPRITE'}</Text>
+          </TouchableOpacity>
+          <Text style={styles.helpText}>Vocea anunță semaforul, STOP, Cedează trecerea și limitele de viteză, de regulă de la aproximativ 300 m și repetă avertizarea la 80 m. Disponibilitatea indicatoarelor depinde de datele OpenStreetMap.</Text>
           {truckFields.map(({field, label, suffix}) => (
             <View key={field}>
               <Text style={styles.label}>{label} ({suffix})</Text>
@@ -744,6 +794,9 @@ const styles = StyleSheet.create({
   navigationInstruction: {color: '#fff', fontSize: 17, fontWeight: 'bold', lineHeight: 23},
   navigationMeta: {color: '#8fd4ff', fontSize: 12, marginTop: 6},
   trafficAlert: {backgroundColor: '#FFF1C2', padding: 8, borderRadius: 8, marginTop: 8},
+  voiceButton: {padding: 13, borderRadius: 8, marginVertical: 8},
+  voiceOn: {backgroundColor: '#16864A'},
+  voiceOff: {backgroundColor: '#7A3434'},
   trafficAlertTitle: {color: '#7A3E00', fontSize: 12, fontWeight: 'bold'},
   trafficAlertText: {color: '#4B3515', fontSize: 12, marginTop: 3},
   previewButton: {alignSelf: 'flex-start', backgroundColor: '#34495e', padding: 8, borderRadius: 7, marginTop: 9},
