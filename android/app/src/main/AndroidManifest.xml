@@ -24,11 +24,6 @@
         android:usesCleartextTraffic="${usesCleartextTraffic}"
         android:supportsRtl="true">
 
-        <!-- MapView folosește exclusiv UrlTile cu OpenStreetMap (mapType=none). Valoare nevidă pentru a împiedica SDK-ul Google Maps să oprească aplicația când nu există cheie Google; nu activează hărțile Google. -->
-        <meta-data
-            android:name="com.google.android.geo.API_KEY"
-            android:value="OSM_TILES_ONLY_NO_GOOGLE_API_KEY" />
-
         <activity
             android:name=".MainActivity"
             android:label="@string/app_name"
