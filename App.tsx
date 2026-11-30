@@ -126,7 +126,6 @@ export default function App() {
 
   useEffect(() => {
     loadSettings();
-    requestGPS();
     return () => {
       if (watchRef.current !== null) Geolocation.clearWatch(watchRef.current);
     };
@@ -236,12 +235,8 @@ export default function App() {
       }
     }
 
-    try {
-      await NativeModules.DrivingTracking?.start();
-    } catch (trackingError) {
-      console.log('Serviciul GPS în fundal nu a pornit:', trackingError);
-    }
-
+    // Nu pornim un serviciu Android în fundal la simpla cerere GPS.
+    // Acesta va fi folosit doar din funcția dedicată de monitorizare a timpilor.
     Geolocation.getCurrentPosition(
       location => {
         const coords = {
