@@ -213,6 +213,9 @@ export default function App() {
   const offRouteCountRef = useRef(0);
   const lastRouteRecalcRef = useRef(0);
   const routeRequestRef = useRef(false);
+  const lastGpsFixTimestampRef = useRef(0);
+  const lastGpsFixRef = useRef<Coordinates | null>(null);
+  const lastGpsSpeedRef = useRef(0);
 function sendMapCommand(command: 'center' | 'fit' | 'update', payload: any) {
     mapRef.current?.injectJavaScript(`window.TruckNavMap && window.TruckNavMap.${command}(${JSON.stringify(payload)}); true;`);
   }
@@ -400,11 +403,39 @@ const [showDrivingTimes, setShowDrivingTimes] = useState(false);
     }
   }
 
+  function acceptGPSFix(location: any) {
+    const latitude = Number(location?.coords?.latitude);
+    const longitude = Number(location?.coords?.longitude);
+    const accuracy = Number(location?.coords?.accuracy);
+    const fixTimestamp = Number(location?.timestamp || Date.now());
+    if (!Number.isFinite(latitude) || !Number.isFinite(longitude) ||
+        latitude < -90 || latitude > 90 || longitude < -180 || longitude > 180) return;
+    if (Date.now() - fixTimestamp > 15000 || fixTimestamp <= lastGpsFixTimestampRef.current) return;
+    // Evită salturile produse de poziții GPS slabe; nu înlocuiește poziția bună cu una imprecisă.
+    if (Number.isFinite(accuracy) && accuracy > (lastGpsFixRef.current ? 45 : 65)) return;
+
+    const coords = {latitude, longitude};
+    const speed = Number(location.coords.speed);
+    const speedKmh = Number.isFinite(speed) && speed >= 0 ? Math.min(160, speed * 3.6) : 0;
+    lastGpsFixTimestampRef.current = fixTimestamp;
+    lastGpsFixRef.current = coords;
+    lastGpsSpeedRef.current = speedKmh;
+    setPosition(coords);
+    setGpsSpeedKmh(speedKmh);
+    setGpsTimestamp(Date.now());
+    const heading = Number(location.coords.heading);
+    // Direcția GPS este instabilă la viteze mici; păstrăm ultima direcție validă.
+    if (speedKmh > 7 && Number.isFinite(heading) && heading >= 0 && heading <= 360) {
+      setGpsHeading(heading);
+    }
+  }
+
   async function requestGPS() {
     if (watchRef.current !== null) {
       Geolocation.clearWatch(watchRef.current);
       watchRef.current = null;
     }
+    lastGpsFixTimestampRef.current = 0;
     if (Platform.OS === 'android') {
       const permission = await PermissionsAndroid.request(
         PermissionsAndroid.PERMISSIONS.ACCESS_FINE_LOCATION,
@@ -423,35 +454,20 @@ const [showDrivingTimes, setShowDrivingTimes] = useState(false);
 
     Geolocation.getCurrentPosition(
       location => {
-        const coords = {
-          latitude: location.coords.latitude,
-          longitude: location.coords.longitude,
-        };
-        setPosition(coords);
-        setGpsSpeedKmh(location.coords.speed != null && location.coords.speed >= 0 ? location.coords.speed * 3.6 : 0);
-        setGpsTimestamp(Date.now());
-        if (location.coords.heading != null && location.coords.heading >= 0) setGpsHeading(location.coords.heading);
-        sendMapCommand('center', coords);
+        acceptGPSFix(location);
+        if (lastGpsFixRef.current) sendMapCommand('center', lastGpsFixRef.current);
       },
       error => {
         console.log('GPS current position:', error);
-        Alert.alert('Poziție camion indisponibilă', 'Activează Localizarea/GPS în telefon și permite accesul TruckNav la locație. Apoi apasă din nou butonul GPS.');
+        Alert.alert('Poziție camion indisponibilă', 'Activează Localizarea/GPS în telefon și permite accesul TruckNav la locație. Pentru precizie mai bună, activează Precizie ridicată și dezactivează economisirea bateriei.');
       },
       {enableHighAccuracy: true, timeout: 30000, maximumAge: 0},
     );
 
     watchRef.current = Geolocation.watchPosition(
-      location => {
-        setPosition({
-          latitude: location.coords.latitude,
-          longitude: location.coords.longitude,
-        });
-        setGpsSpeedKmh(location.coords.speed != null && location.coords.speed >= 0 ? location.coords.speed * 3.6 : 0);
-        setGpsTimestamp(Date.now());
-        if (location.coords.heading != null && location.coords.heading >= 0) setGpsHeading(location.coords.heading);
-      },
+      location => acceptGPSFix(location),
       error => console.log('GPS watch:', error),
-      {enableHighAccuracy: true, distanceFilter: 0, interval: 1000, fastestInterval: 500, maximumAge: 1000, timeout: 20000, forceRequestLocation: true, showLocationDialog: true},
+      {enableHighAccuracy: true, distanceFilter: 1, interval: 1000, fastestInterval: 500, maximumAge: 0, timeout: 20000, forceRequestLocation: true, showLocationDialog: true},
     );
   }
 
