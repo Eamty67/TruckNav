@@ -137,6 +137,7 @@ export default function App() {
   const offRouteCountRef = useRef(0);
   const lastRerouteAtRef = useRef(0);
   const lastBackgroundRerouteRef = useRef(0);
+  const lastBackgroundRouteJsonRef = useRef('');
 
   const [position, setPosition] = useState<Coordinates | null>(null);
   const [gpsSpeedKmh, setGpsSpeedKmh] = useState<number | null>(null);
@@ -200,16 +201,17 @@ export default function App() {
     try {
       const state = await NativeModules.DrivingTracking?.getNavigationRoute?.();
       if (!state || !state.active) return;
-      const coords = JSON.parse(state.routeJson || '[]') as Coordinates[];
-      if (!Array.isArray(coords) || coords.length < 2) return;
+      const routeJson = String(state.routeJson || '[]');
       const rerouteAt = Number(state.rerouteAt || 0);
-      if (rerouteAt > 0 && rerouteAt <= lastBackgroundRerouteRef.current) return;
+      if (routeJson === lastBackgroundRouteJsonRef.current && rerouteAt <= lastBackgroundRerouteRef.current) return;
+      const coords = JSON.parse(routeJson) as Coordinates[];
+      if (!Array.isArray(coords) || coords.length < 2) return;
       const target = {latitude: Number(state.targetLat), longitude: Number(state.targetLon)};
       if (!Number.isFinite(target.latitude) || !Number.isFinite(target.longitude) || target.latitude === 0 && target.longitude === 0) return;
       routeCoordsRef.current = coords;
       destinationCoordsRef.current = target;
       navigationRef.current = true;
-      setPosition(previous => previous);
+      lastBackgroundRouteJsonRef.current = routeJson;
       setRouteCoords(coords);
       setRouteSummary(state.summary || 'Traseu activ');
       let instructions: string[] = [];
@@ -653,7 +655,7 @@ export default function App() {
               placeholderTextColor="#888"
               value={destination}
               onChangeText={setDestination}
-              onSubmitEditing={calculateRoute}
+              onSubmitEditing={() => calculateRoute()}
               returnKeyType="search"
             />
             <TouchableOpacity style={styles.searchButton} onPress={calculateRoute} disabled={loading}>
