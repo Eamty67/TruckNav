@@ -496,6 +496,40 @@ export default function App() {
     await AsyncStorage.setItem('saved_destinations', JSON.stringify(updated));
   }
 
+  function selectRoute(index: number) {
+    const option = routeOptions[index];
+    if (!option) return;
+    setSelectedRouteIndex(index);
+    setRouteCoords(option.coords);
+    setRouteSummary(option.summary);
+    setRouteInstructions(option.instructions);
+    if (navigation) {
+      routeCoordsRef.current = option.coords;
+      loadSpeedCameras(option.coords);
+    }
+  }
+
+  async function startNavigation() {
+    const option = routeOptions[selectedRouteIndex];
+    if (!option || !previewTarget) {
+      Alert.alert('Traseu', 'Calculează mai întâi rutele și alege una.');
+      return;
+    }
+    routeCoordsRef.current = option.coords;
+    destinationCoordsRef.current = previewTarget;
+    navigationRef.current = true;
+    offRouteCountRef.current = 0;
+    setNavigation(true);
+    setRouteSpeedLimits(['Navigație activă · recalculare automată la abatere']);
+    loadSpeedCameras(option.coords);
+    try {
+      await NativeModules.DrivingTracking?.setNavigationRoute?.(JSON.stringify(option.coords), previewTarget.latitude, previewTarget.longitude, JSON.stringify(truck));
+      await NativeModules.DrivingTracking?.start?.();
+    } catch (error) {
+      console.log('Nu am putut sincroniza ruta cu serviciul GPS:', error);
+    }
+  }
+
   function stopNavigation() {
     navigationRef.current = false;
     routeCoordsRef.current = [];
@@ -504,6 +538,9 @@ export default function App() {
     reroutingRef.current = false;
     setNavigation(false);
     setRouteCoords([]);
+    setRouteOptions([]);
+    setSelectedRouteIndex(0);
+    setPreviewTarget(null);
     setRouteSummary('');
     setRouteInstructions([]);
     setSpeedCameras([]);
@@ -600,6 +637,18 @@ export default function App() {
             </ScrollView>
           )}
 
+          {routeOptions.length > 0 && (
+            <View style={styles.routeChoices}>
+              <ScrollView horizontal showsHorizontalScrollIndicator={false}>
+                {routeOptions.map((option, index) => (
+                  <TouchableOpacity key={option.id} style={[styles.routeChoice, selectedRouteIndex === index && styles.routeChoiceSelected]} onPress={() => selectRoute(index)}>
+                    <Text style={styles.routeChoiceTitle}>{option.name}</Text>
+                    <Text style={styles.routeChoiceInfo}>{option.summary}</Text>
+                  </TouchableOpacity>
+                ))}
+              </ScrollView>
+            </View>
+          )}
           <WebView
             ref={mapRef}
             style={styles.map}
@@ -642,6 +691,10 @@ export default function App() {
                 <TouchableOpacity style={[styles.redButton, styles.halfButton]} onPress={stopNavigation}>
                   <Text style={styles.buttonText}>OPREȘTE</Text>
                 </TouchableOpacity>
+              ) : routeOptions.length > 0 ? (
+                <TouchableOpacity style={[styles.greenButton, styles.halfButton]} onPress={startNavigation}>
+                  <Text style={styles.buttonText}>PORNEȘTE NAVIGAȚIA</Text>
+                </TouchableOpacity>
               ) : (
                 <TouchableOpacity style={[styles.greenButton, styles.halfButton]} onPress={calculateRoute} disabled={loading}>
                   <Text style={styles.buttonText}>CALCULEAZĂ</Text>
@@ -668,6 +721,11 @@ const styles = StyleSheet.create({
   destinationInput: {flex: 1, backgroundColor: '#fff', color: '#111', borderRadius: 7, paddingHorizontal: 12, height: 47},
   searchButton: {backgroundColor: '#1674C5', marginLeft: 7, paddingHorizontal: 15, justifyContent: 'center', borderRadius: 7},
   favorites: {maxHeight: 44, backgroundColor: '#172C3E', paddingHorizontal: 6},
+  routeChoices: {backgroundColor: '#142B40', paddingVertical: 5, paddingHorizontal: 6},
+  routeChoice: {backgroundColor: '#31485C', borderWidth: 2, borderColor: '#31485C', borderRadius: 8, paddingVertical: 6, paddingHorizontal: 12, marginHorizontal: 4, minWidth: 112},
+  routeChoiceSelected: {borderColor: '#43D17D', backgroundColor: '#1C5A3C'},
+  routeChoiceTitle: {color: '#fff', fontWeight: 'bold', textAlign: 'center'},
+  routeChoiceInfo: {color: '#d5e0e8', fontSize: 10, textAlign: 'center', marginTop: 2},
   favoriteItem: {flexDirection: 'row', alignItems: 'center', backgroundColor: '#31485C', borderRadius: 16, margin: 5, paddingLeft: 10},
   favoriteText: {color: '#fff', fontSize: 12},
   favoriteRemove: {color: '#ffaaaa', fontSize: 18, paddingHorizontal: 5},
