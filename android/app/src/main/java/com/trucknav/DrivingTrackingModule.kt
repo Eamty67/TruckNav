@@ -111,6 +111,39 @@ class DrivingTrackingModule(private val context: ReactApplicationContext) : Reac
   }
 
   @ReactMethod
+  fun setNavigationRoute(routeJson: String, targetLat: Double, targetLon: Double, truckJson: String, promise: Promise) {
+    try {
+      context.getSharedPreferences("trucknav_navigation", 0).edit()
+        .putString("route_json", routeJson)
+        .putDouble("target_lat", targetLat)
+        .putDouble("target_lon", targetLon)
+        .putString("truck_json", truckJson)
+        .putBoolean("active", true)
+        .putLong("last_reroute_at", 0L)
+        .putInt("off_route_count", 0)
+        .apply()
+      promise.resolve(true)
+    } catch (e: Exception) { promise.reject("NAV_ROUTE_SAVE", e) }
+  }
+
+  @ReactMethod
+  fun getNavigationRoute(promise: Promise) {
+    val prefs = context.getSharedPreferences("trucknav_navigation", 0)
+    val result = com.facebook.react.bridge.Arguments.createMap()
+    result.putString("routeJson", prefs.getString("route_json", "[]"))
+    result.putString("summary", prefs.getString("summary", ""))
+    result.putString("instructions", prefs.getString("instructions", "[]"))
+    result.putLong("rerouteAt", prefs.getLong("reroute_at", 0L))
+    promise.resolve(result)
+  }
+
+  @ReactMethod
+  fun clearNavigationRoute(promise: Promise) {
+    context.getSharedPreferences("trucknav_navigation", 0).edit().clear().apply()
+    promise.resolve(true)
+  }
+
+  @ReactMethod
   fun getState(promise: Promise) {
     val prefs = context.getSharedPreferences("trucknav_auto_tracking", 0)
     val result = com.facebook.react.bridge.Arguments.createMap()
