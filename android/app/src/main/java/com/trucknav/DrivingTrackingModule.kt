@@ -133,6 +133,9 @@ class DrivingTrackingModule(private val context: ReactApplicationContext) : Reac
     result.putString("routeJson", prefs.getString("route_json", "[]"))
     result.putString("summary", prefs.getString("summary", ""))
     result.putString("instructions", prefs.getString("instructions", "[]"))
+    result.putBoolean("active", prefs.getBoolean("active", false))
+    result.putDouble("targetLat", prefs.getString("target_lat", "0")?.toDoubleOrNull() ?: 0.0)
+    result.putDouble("targetLon", prefs.getString("target_lon", "0")?.toDoubleOrNull() ?: 0.0)
     result.putLong("rerouteAt", prefs.getLong("reroute_at", 0L))
     promise.resolve(result)
   }
