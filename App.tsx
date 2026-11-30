@@ -2,7 +2,7 @@ import React, {useEffect, useRef, useState} from 'react';
 import {
   View, Text, TextInput, TouchableOpacity, StyleSheet,
   Alert, ScrollView, Keyboard, Linking, ActivityIndicator,
-  PermissionsAndroid, Platform, NativeModules
+  PermissionsAndroid, Platform, NativeModules, StatusBar
 } from 'react-native';
 import MapView, {Marker, Polyline, UrlTile} from 'react-native-maps';
 import Geolocation from '@react-native-community/geolocation';
@@ -74,6 +74,8 @@ export default function App() {
   const [routeCoords, setRouteCoords] = useState<Coordinates[]>([]);
   const [loading, setLoading] = useState(false);
   const [navigation, setNavigation] = useState(false);
+  const [isDriving, setIsDriving] = useState(false);
+  const [gpsHeading, setGpsHeading] = useState(0);
   const [showSettings, setShowSettings] = useState(false);
   const [showDrivingTimes, setShowDrivingTimes] = useState(false);
   const [routeSummary, setRouteSummary] = useState('');
@@ -105,6 +107,11 @@ export default function App() {
       );
     }
   }, [mapReady, position, routeCoords.length]);
+
+  useEffect(() => {
+    if (!isDriving || !mapReady || !position) return;
+    mapRef.current?.animateCamera({center: position, zoom: 17, pitch: 48, heading: gpsHeading}, {duration: 900});
+  }, [isDriving, mapReady, position, gpsHeading]);
 
   useEffect(() => {
     if (mapReady && routeCoords.length >= 2) {
@@ -168,6 +175,7 @@ export default function App() {
         setPosition(coords);
         setGpsSpeedKmh(location.coords.speed != null && location.coords.speed >= 0 ? location.coords.speed * 3.6 : 0);
         setGpsTimestamp(Date.now());
+        if (location.coords.heading != null && location.coords.heading >= 0) setGpsHeading(location.coords.heading);
         mapRef.current?.animateToRegion({...coords, latitudeDelta: 0.04, longitudeDelta: 0.04});
       },
       error => {
@@ -185,6 +193,7 @@ export default function App() {
         });
         setGpsSpeedKmh(location.coords.speed != null && location.coords.speed >= 0 ? location.coords.speed * 3.6 : 0);
         setGpsTimestamp(Date.now());
+        if (location.coords.heading != null && location.coords.heading >= 0) setGpsHeading(location.coords.heading);
       },
       error => console.log('GPS watch:', error),
       {enableHighAccuracy: true, distanceFilter: 5, interval: 2000, fastestInterval: 1000, maximumAge: 0},
@@ -338,6 +347,31 @@ export default function App() {
     }
   }
 
+  function startTrip() {
+    if (routeCoords.length < 2) {
+      Alert.alert('Traseu indisponibil', 'Calculează mai întâi traseul camionului.');
+      return;
+    }
+    if (!position) {
+      Alert.alert('GPS indisponibil', 'Aștept poziția GPS înainte de pornirea cursei.');
+      return;
+    }
+    setIsDriving(true);
+    setNavigation(true);
+    requestAnimationFrame(() => {
+      mapRef.current?.animateCamera({center: position, zoom: 17, pitch: 48, heading: gpsHeading}, {duration: 700});
+    });
+  }
+
+  function exitFullScreen() {
+    setIsDriving(false);
+    requestAnimationFrame(() => {
+      if (routeCoords.length > 1) mapRef.current?.fitToCoordinates(routeCoords, {
+        edgePadding: {top: 80, right: 45, bottom: 220, left: 45}, animated: true,
+      });
+    });
+  }
+
   async function saveDestination() {
     const name = destination.trim();
     if (!name) {
@@ -364,6 +398,7 @@ export default function App() {
   }
 
   function stopNavigation() {
+    setIsDriving(false);
     setNavigation(false);
     setRouteCoords([]);
     setRouteSummary('');
@@ -394,7 +429,8 @@ export default function App() {
 
   return (
     <View style={styles.container}>
-      <View style={styles.header}>
+      <StatusBar hidden={isDriving} />
+      {!isDriving && <View style={styles.header}>
         <Text style={styles.headerTitle}>TRUCK NAV ROMÂNIA</Text>
         <View style={{flexDirection: 'row', gap: 7}}>
           <TouchableOpacity style={styles.settingsButton} onPress={() => {setShowDrivingTimes(!showDrivingTimes); setShowSettings(false);}}>
@@ -404,7 +440,7 @@ export default function App() {
             <Text style={styles.buttonText}>⚙ SETĂRI</Text>
           </TouchableOpacity>}
         </View>
-      </View>
+      </View>}
 
       {showDrivingTimes ? (
         <DrivingTimes onBack={() => setShowDrivingTimes(false)} gpsSpeedKmh={gpsSpeedKmh} gpsTimestamp={gpsTimestamp} />
@@ -432,7 +468,7 @@ export default function App() {
         </ScrollView>
       ) : (
         <>
-          <View style={styles.searchPanel}>
+          {!isDriving && <View style={styles.searchPanel}>
             <TextInput
               style={styles.destinationInput}
               placeholder="Destinație în România..."
@@ -445,9 +481,9 @@ export default function App() {
             <TouchableOpacity style={styles.searchButton} onPress={calculateRoute} disabled={loading}>
               {loading ? <ActivityIndicator color="#fff" /> : <Text style={styles.buttonText}>TRASEU</Text>}
             </TouchableOpacity>
-          </View>
+          </View>}
 
-          {savedDestinations.length > 0 && (
+          {!isDriving && savedDestinations.length > 0 && (
             <ScrollView horizontal style={styles.favorites} keyboardShouldPersistTaps="handled">
               {savedDestinations.map(item => (
                 <View key={item.id} style={styles.favoriteItem}>
@@ -464,7 +500,7 @@ export default function App() {
 
           <MapView
             ref={mapRef}
-            style={styles.map}
+            style={isDriving ? styles.mapFullScreen : styles.map}
             mapType="none"
             initialRegion={INITIAL_REGION}
             onMapReady={() => setMapReady(true)}
@@ -515,16 +551,29 @@ export default function App() {
             ))}
           </MapView>
 
-          <View style={styles.attribution}>
+          {!isDriving && <View style={styles.attribution}>
             <Text style={styles.attributionText}>© OpenStreetMap contributors</Text>
-          </View>
-          <View style={styles.gpsButtonContainer}>
+          </View>}
+          <View style={[styles.gpsButtonContainer, isDriving && styles.gpsButtonDriving]}>
             <TouchableOpacity style={styles.gpsButton} onPress={centerGPS}>
               <Text style={styles.gpsText}>◎ GPS</Text>
             </TouchableOpacity>
           </View>
 
-          <View style={styles.bottomPanel}>
+          {isDriving && <View style={styles.navigationTop}>
+            <Text style={styles.navigationLabel}>NAVIGARE ACTIVĂ · CAMION</Text>
+            <Text style={styles.navigationInstruction}>{routeInstructions[0] || 'Urmează traseul albastru'}</Text>
+            <Text style={styles.navigationMeta}>{routeSummary} · GPS activ</Text>
+            <TouchableOpacity style={styles.previewButton} onPress={exitFullScreen}>
+              <Text style={styles.buttonText}>IEȘIRE DIN ECRAN COMPLET</Text>
+            </TouchableOpacity>
+          </View>}
+
+          {isDriving && <TouchableOpacity style={styles.stopTripButton} onPress={stopNavigation}>
+            <Text style={styles.buttonText}>OPREȘTE CURSA</Text>
+          </TouchableOpacity>}
+
+          {!isDriving && <View style={styles.bottomPanel}>
             <Text style={styles.status}>{navigation ? 'TRASEU CAMION CALCULAT' : 'HARTĂ OSM · GPS'}</Text>
             <Text style={styles.truckInfo}>
               CAMION: {truck.height} m / {truck.width} m / {truck.length} m
@@ -541,8 +590,8 @@ export default function App() {
                 <Text style={styles.buttonText}>☆ SALVEAZĂ</Text>
               </TouchableOpacity>
               {navigation ? (
-                <TouchableOpacity style={[styles.redButton, styles.halfButton]} onPress={stopNavigation}>
-                  <Text style={styles.buttonText}>OPREȘTE</Text>
+                <TouchableOpacity style={[styles.blueButton, styles.halfButton]} onPress={startTrip}>
+                  <Text style={styles.buttonText}>▶ START CURSĂ</Text>
                 </TouchableOpacity>
               ) : (
                 <TouchableOpacity style={[styles.greenButton, styles.halfButton]} onPress={calculateRoute} disabled={loading}>
@@ -553,7 +602,7 @@ export default function App() {
             {navigation && routeInstructions.length > 0 && (
               <Text numberOfLines={2} style={styles.instructionText}>{routeInstructions[0]}</Text>
             )}
-          </View>
+          </View>}
         </>
       )}
     </View>
@@ -574,11 +623,20 @@ const styles = StyleSheet.create({
   favoriteText: {color: '#fff', fontSize: 12},
   favoriteRemove: {color: '#ffaaaa', fontSize: 18, paddingHorizontal: 5},
   map: {flex: 1},
+  mapFullScreen: {flex: 1, width: '100%'},
   truckMarker: {backgroundColor: '#FFFFFF', borderColor: '#075BFF', borderWidth: 2, borderRadius: 22, width: 46, height: 46, alignItems: 'center', justifyContent: 'center', elevation: 8},
   truckMarkerText: {fontSize: 27},
   attribution: {position: 'absolute', left: 7, bottom: 166, backgroundColor: 'rgba(255,255,255,0.8)', paddingHorizontal: 5, paddingVertical: 2, borderRadius: 3},
   attributionText: {fontSize: 9, color: '#222'},
   gpsButtonContainer: {position: 'absolute', right: 14, top: 125},
+  gpsButtonDriving: {top: 18},
+  navigationTop: {position: 'absolute', top: 12, left: 12, right: 68, backgroundColor: 'rgba(20,43,64,0.96)', padding: 12, borderRadius: 12, elevation: 8},
+  navigationLabel: {color: '#43D17D', fontWeight: 'bold', fontSize: 11, marginBottom: 5},
+  navigationInstruction: {color: '#fff', fontSize: 17, fontWeight: 'bold', lineHeight: 23},
+  navigationMeta: {color: '#8fd4ff', fontSize: 12, marginTop: 6},
+  previewButton: {alignSelf: 'flex-start', backgroundColor: '#34495e', padding: 8, borderRadius: 7, marginTop: 9},
+  stopTripButton: {position: 'absolute', bottom: 22, left: 18, right: 18, backgroundColor: '#B83232', padding: 16, borderRadius: 12, elevation: 8},
+  blueButton: {backgroundColor: '#1674C5', padding: 12, borderRadius: 8, marginTop: 6},
   gpsButton: {backgroundColor: '#fff', padding: 13, borderRadius: 30, elevation: 5},
   gpsText: {color: '#1674C5', fontWeight: 'bold', fontSize: 16},
   bottomPanel: {backgroundColor: '#142B40', padding: 10},
