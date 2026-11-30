@@ -288,13 +288,27 @@ const [showDrivingTimes, setShowDrivingTimes] = useState(false);
 
   useEffect(() => {
     if (!isDriving || !position || roadWarnings.length === 0) return;
-    const warning = roadWarnings.find(item =>
-      !announcedWarningsRef.current.has(item.id) &&
-      distanceMeters(position, item) <= 120
-    );
-    if (!warning) return;
-    announcedWarningsRef.current.add(warning.id);
-    speakNavigation(warning.announcement);
+    for (const warning of roadWarnings) {
+      const distance = distanceMeters(position, warning);
+      const stages = [
+        {key: '100', limit: 100, prefix: 'În aproximativ 100 de metri. '},
+        {key: '50', limit: 50, prefix: 'În aproximativ 50 de metri. '},
+        {key: '10', limit: 10, prefix: 'Atenție, în aproximativ 10 metri. '},
+        {key: 'now', limit: 4, prefix: 'Atenție, chiar aici. '},
+      ];
+      const nextStage = stages.find(stage =>
+        distance <= stage.limit &&
+        !announcedWarningsRef.current.has(warning.id + ':' + stage.key)
+      );
+      if (!nextStage) continue;
+      announcedWarningsRef.current.add(warning.id + ':' + nextStage.key);
+      const instruction = warning.announcement
+        .replace(/^Atenție, peste aproximativ 100 de metri urmează /i, '')
+        .replace(/^Atenție, peste aproximativ 100 de metri este /i, '')
+        .replace(/^Atenție, peste aproximativ 100 de metri /i, '');
+      speakNavigation(nextStage.prefix + instruction);
+      break;
+    }
   }, [isDriving, position, roadWarnings]);
 
   useEffect(() => {
@@ -916,11 +930,11 @@ const styles = StyleSheet.create({
   attributionText: {fontSize: 9, color: '#222'},
   gpsButtonContainer: {position: 'absolute', right: 14, top: 125},
   gpsButtonDriving: {top: 18},
-  navigationTop: {position: 'absolute', top: 12, left: 12, right: 68, backgroundColor: 'rgba(20,43,64,0.96)', padding: 12, borderRadius: 12, elevation: 8},
+  navigationTop: {position: 'absolute', top: 8, left: 8, right: 64, backgroundColor: 'rgba(20,43,64,0.94)', padding: 8, borderRadius: 10, elevation: 8},
   navigationLabel: {color: '#43D17D', fontWeight: 'bold', fontSize: 11, marginBottom: 5},
-  navigationDirection: {flexDirection: 'row', alignItems: 'center', minHeight: 66, gap: 12},
-  navigationArrow: {color: '#fff', backgroundColor: '#1674C5', borderRadius: 12, overflow: 'hidden', width: 66, height: 66, textAlign: 'center', textAlignVertical: 'center', fontSize: 48, fontWeight: 'bold'},
-  navigationInstruction: {color: '#fff', flex: 1, fontSize: 16, fontWeight: 'bold', lineHeight: 22},
+  navigationDirection: {flexDirection: 'row', alignItems: 'center', minHeight: 44, gap: 9},
+  navigationArrow: {color: '#fff', backgroundColor: '#1674C5', borderRadius: 9, overflow: 'hidden', width: 44, height: 44, textAlign: 'center', textAlignVertical: 'center', fontSize: 31, fontWeight: 'bold'},
+  navigationInstruction: {color: '#fff', flex: 1, fontSize: 14, fontWeight: 'bold', lineHeight: 18},
   navigationMeta: {color: '#8fd4ff', fontSize: 12, marginTop: 6},
   previewButton: {alignSelf: 'flex-start', backgroundColor: '#34495e', padding: 8, borderRadius: 7, marginTop: 9},
   stopTripButton: {position: 'absolute', bottom: 22, left: 18, right: 18, backgroundColor: '#B83232', padding: 16, borderRadius: 12, elevation: 8},
