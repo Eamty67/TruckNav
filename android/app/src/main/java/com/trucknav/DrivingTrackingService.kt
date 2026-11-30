@@ -130,7 +130,7 @@ class DrivingTrackingService : Service(), LocationListener {
 
   private fun maybeReroute(location: Location) {
     val nav = getSharedPreferences("trucknav_navigation", Context.MODE_PRIVATE)
-    if (!nav.getBoolean("active", false) || (location.hasAccuracy() && location.accuracy > 45f)) return
+    if (!nav.getBoolean("active", false) || (location.accuracy > 45f)) return
     val route = try { JSONArray(nav.getString("route_json", "[]") ?: "[]") } catch (_: Exception) { return }
     val distance = distanceToRouteMeters(location, route)
     if (distance <= 55.0) {
