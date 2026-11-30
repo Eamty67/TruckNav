@@ -111,6 +111,7 @@ function numberOrThrow(value: string, label: string): number {
 export default function App() {
   const mapRef = useRef<WebView | null>(null);
   const watchRef = useRef<number | null>(null);
+  const announcedStepRef = useRef<number>(-1);
   function sendMapCommand(command: 'center' | 'fit' | 'update', payload: any) {
     mapRef.current?.injectJavaScript(`window.TruckNavMap && window.TruckNavMap.${command}(${JSON.stringify(payload)}); true;`);
   }
@@ -164,7 +165,15 @@ export default function App() {
   useEffect(() => {
     if (!isDriving || !position || routeSteps.length === 0) return;
     const next = routeSteps[activeStepIndex];
-    if (next && distanceMeters(position, next.coordinate) < 45 && activeStepIndex < routeSteps.length - 1) {
+    if (!next) return;
+    const distanceToManeuver = distanceMeters(position, next.coordinate);
+    if (distanceToManeuver < 650 && announcedStepRef.current !== activeStepIndex) {
+      announcedStepRef.current = activeStepIndex;
+      NativeModules.DrivingTracking?.speak(next.instruction).catch((error: any) =>
+        console.log('Anunț vocal indisponibil:', error),
+      );
+    }
+    if (distanceToManeuver < 45 && activeStepIndex < routeSteps.length - 1) {
       setActiveStepIndex(index => Math.min(index + 1, routeSteps.length - 1));
     }
   }, [isDriving, position, routeSteps, activeStepIndex]);
@@ -422,6 +431,7 @@ export default function App() {
       return;
     }
     setActiveStepIndex(0);
+    announcedStepRef.current = -1;
     setIsDriving(true);
     setNavigation(true);
     requestAnimationFrame(() => {
@@ -462,6 +472,8 @@ export default function App() {
   }
 
   function stopNavigation() {
+    NativeModules.DrivingTracking?.stopSpeech?.();
+    announcedStepRef.current = -1;
     setIsDriving(false);
     setNavigation(false);
     setRouteCoords([]);
