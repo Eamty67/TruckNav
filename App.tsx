@@ -1,6 +1,6 @@
 import React, {useEffect, useRef, useState} from 'react';
 import {
-  View, Text, TextInput, TouchableOpacity, StyleSheet,
+  View, Text, TextInput, TouchableOpacity, StyleSheet, AppState,
   Alert, ScrollView, Keyboard, Linking, ActivityIndicator,
   PermissionsAndroid, Platform, NativeModules
 } from 'react-native';
@@ -136,6 +136,7 @@ export default function App() {
   const reroutingRef = useRef(false);
   const offRouteCountRef = useRef(0);
   const lastRerouteAtRef = useRef(0);
+  const lastBackgroundRerouteRef = useRef(0);
 
   const [position, setPosition] = useState<Coordinates | null>(null);
   const [gpsSpeedKmh, setGpsSpeedKmh] = useState<number | null>(null);
@@ -167,7 +168,16 @@ export default function App() {
   useEffect(() => {
     loadSettings();
     requestGPS();
+    restoreBackgroundNavigation();
+    const appStateSub = AppState.addEventListener('change', state => {
+      if (state === 'active') restoreBackgroundNavigation();
+    });
+    const syncTimer = setInterval(() => {
+      if (AppState.currentState === 'active') restoreBackgroundNavigation();
+    }, 4000);
     return () => {
+      appStateSub.remove();
+      clearInterval(syncTimer);
       if (watchRef.current !== null) Geolocation.clearWatch(watchRef.current);
     };
   }, []);
@@ -185,6 +195,35 @@ export default function App() {
     const script = 'window.updateTruckMap(' + JSON.stringify(payload).replace(/</g, '\\u003c') + '); true;';
     mapRef.current?.injectJavaScript(script);
   }, [mapReady, position, routeCoords, routeOptions, selectedRouteIndex, speedCameras, roadFeatures]);
+
+  async function restoreBackgroundNavigation() {
+    try {
+      const state = await NativeModules.DrivingTracking?.getNavigationRoute?.();
+      if (!state || !state.active) return;
+      const coords = JSON.parse(state.routeJson || '[]') as Coordinates[];
+      if (!Array.isArray(coords) || coords.length < 2) return;
+      const rerouteAt = Number(state.rerouteAt || 0);
+      if (rerouteAt > 0 && rerouteAt <= lastBackgroundRerouteRef.current) return;
+      const target = {latitude: Number(state.targetLat), longitude: Number(state.targetLon)};
+      if (!Number.isFinite(target.latitude) || !Number.isFinite(target.longitude) || target.latitude === 0 && target.longitude === 0) return;
+      routeCoordsRef.current = coords;
+      destinationCoordsRef.current = target;
+      navigationRef.current = true;
+      setPosition(previous => previous);
+      setRouteCoords(coords);
+      setRouteSummary(state.summary || 'Traseu activ');
+      let instructions: string[] = [];
+      try { instructions = JSON.parse(state.instructions || '[]'); } catch {}
+      setRouteInstructions(instructions);
+      setPreviewTarget(target);
+      setRouteOptions([{id:'background-route',name:'Ruta activă',coords,summary:state.summary || 'Traseu activ',instructions}]);
+      setSelectedRouteIndex(0);
+      setNavigation(true);
+      if (rerouteAt > 0) lastBackgroundRerouteRef.current = rerouteAt;
+    } catch (error) {
+      console.log('Restaurare navigație GPS:', error);
+    }
+  }
 
   async function loadSettings() {
     try {
@@ -259,7 +298,6 @@ export default function App() {
           longitude: location.coords.longitude,
         };
         setPosition(coords);
-        checkForOffRoute(coords, location.coords.accuracy);
         setGpsSpeedKmh(location.coords.speed != null && location.coords.speed >= 0 ? location.coords.speed * 3.6 : 0);
         setGpsTimestamp(Date.now());
       },
@@ -277,7 +315,6 @@ export default function App() {
           longitude: location.coords.longitude,
         };
         setPosition(coords);
-        checkForOffRoute(coords, location.coords.accuracy);
         setGpsSpeedKmh(location.coords.speed != null && location.coords.speed >= 0 ? location.coords.speed * 3.6 : 0);
         setGpsTimestamp(Date.now());
       },
@@ -506,6 +543,7 @@ export default function App() {
     if (navigation) {
       routeCoordsRef.current = option.coords;
       loadSpeedCameras(option.coords);
+      if (previewTarget) NativeModules.DrivingTracking?.setNavigationRoute?.(JSON.stringify(option.coords), previewTarget.latitude, previewTarget.longitude, JSON.stringify(truck));
     }
   }
 
@@ -532,6 +570,7 @@ export default function App() {
 
   function stopNavigation() {
     navigationRef.current = false;
+    NativeModules.DrivingTracking?.clearNavigationRoute?.();
     routeCoordsRef.current = [];
     destinationCoordsRef.current = null;
     offRouteCountRef.current = 0;
