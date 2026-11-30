@@ -19,7 +19,8 @@ type TruckSettings = {
 };
 type SavedDestination = {id: string; name: string};
 type SpeedCamera = {id: string; latitude: number; longitude: number; maxspeed?: string};
-type RoadWarning = {id: string; latitude: number; longitude: number; kind: 'signal' | 'sign'; title: string};
+type RoadWarning = {id: string; latitude: number; longitude: number; kind: 'signal' | 'sign'; title: string; announcement: string};
+type RouteOption = {id: string; label: string; coords: Coordinates[]; summary: string; instructions: string[]; steps: RouteStep[]};
 type RouteStep = {instruction: string; coordinate: Coordinates};
 
 const INITIAL_REGION = {
@@ -110,6 +111,53 @@ function distanceMeters(a: Coordinates, b: Coordinates): number {
   return 6371000 * 2 * Math.atan2(Math.sqrt(h), Math.sqrt(1 - h));
 }
 
+function distanceToSegmentMeters(point: Coordinates, start: Coordinates, end: Coordinates): number {
+  const scaleY = 111320;
+  const scaleX = 111320 * Math.cos(point.latitude * Math.PI / 180);
+  const px = (point.longitude - start.longitude) * scaleX;
+  const py = (point.latitude - start.latitude) * scaleY;
+  const bx = (end.longitude - start.longitude) * scaleX;
+  const by = (end.latitude - start.latitude) * scaleY;
+  const len = bx * bx + by * by;
+  const t = len > 0 ? Math.max(0, Math.min(1, (px * bx + py * by) / len)) : 0;
+  return Math.hypot(px - t * bx, py - t * by);
+}
+function distanceToRouteMeters(point: Coordinates, route: Coordinates[]): number {
+  if (!route.length) return Infinity;
+  if (route.length === 1) return distanceMeters(point, route[0]);
+  let best = Infinity;
+  for (let i = 0; i < route.length - 1; i++) best = Math.min(best, distanceToSegmentMeters(point, route[i], route[i + 1]));
+  return best;
+}
+function buildRouteOption(trip: any, index: number): RouteOption | null {
+  if (!Array.isArray(trip?.legs) || !trip.legs.length) return null;
+  const coords: Coordinates[] = [];
+  const instructions: string[] = [];
+  const steps: RouteStep[] = [];
+  trip.legs.forEach((leg: any) => {
+    const points: Coordinates[] = leg.shape ? decodePolyline6(leg.shape) : [];
+    coords.push(...points);
+    (leg.maneuvers || []).forEach((m: any) => {
+      if (!m.instruction) return;
+      const instruction = String(m.instruction);
+      instructions.push(instruction);
+      const ix = Number(m.begin_shape_index ?? m.end_shape_index ?? 0);
+      const coordinate = points[Math.max(0, Math.min(points.length - 1, ix))];
+      if (coordinate) steps.push({instruction, coordinate});
+    });
+  });
+  const valid = coords.filter(p => Number.isFinite(p.latitude) && Number.isFinite(p.longitude) && p.latitude >= 43 && p.latitude <= 49 && p.longitude >= 19 && p.longitude <= 31);
+  if (valid.length < 2) return null;
+  const summary = trip.summary || {};
+  return {
+    id: 'route-' + index,
+    label: index === 0 ? 'TRASEU 1 · RECOMANDAT' : 'TRASEU ' + (index + 1),
+    coords: valid,
+    summary: Number(summary.length || 0).toFixed(1) + ' km · ' + Math.round(Number(summary.time || 0) / 60) + ' min',
+    instructions,
+    steps,
+  };
+}
 function numberOrThrow(value: string, label: string): number {
   const parsed = Number(String(value).replace(',', '.'));
   if (!Number.isFinite(parsed) || parsed <= 0) {
@@ -137,6 +185,8 @@ function sendMapCommand(command: 'center' | 'fit' | 'update', payload: any) {
   const [mapReady, setMapReady] = useState(false);
   const [destination, setDestination] = useState('');
   const [routeCoords, setRouteCoords] = useState<Coordinates[]>([]);
+  const [routeOptions, setRouteOptions] = useState<RouteOption[]>([]);
+  const [selectedRouteIndex, setSelectedRouteIndex] = useState(0);
   const [loading, setLoading] = useState(false);
   const [navigation, setNavigation] = useState(false);
   const [isDriving, setIsDriving] = useState(false);
@@ -182,14 +232,10 @@ const [showDrivingTimes, setShowDrivingTimes] = useState(false);
   useEffect(() => {
     if (!isDriving || !position || routeCoords.length < 2 || !destinationCoordsRef.current) return;
     if (routeRequestRef.current || Date.now() - lastRouteRecalcRef.current < 25000) return;
-    let nearestDistance = Infinity;
-    for (let i = 0; i < routeCoords.length; i++) {
-      const distance = distanceMeters(position, routeCoords[i]);
-      if (distance < nearestDistance) nearestDistance = distance;
-    }
-    if (nearestDistance > 100) offRouteCountRef.current += 1;
+    const nearestDistance = distanceToRouteMeters(position, routeCoords);
+    if (nearestDistance > 85) offRouteCountRef.current += 1;
     else offRouteCountRef.current = 0;
-    if (offRouteCountRef.current >= 2) {
+    if (offRouteCountRef.current >= 3) {
       offRouteCountRef.current = 0;
       lastRouteRecalcRef.current = Date.now();
       void calculateRoute(destinationCoordsRef.current);
@@ -460,6 +506,7 @@ const [showDrivingTimes, setShowDrivingTimes] = useState(false);
           {lat: target.latitude, lon: target.longitude},
         ],
         costing: 'truck',
+        alternates: 2,
         costing_options: {
           truck: {
             height: Number(truck.height.replace(',', '.')),
@@ -492,46 +539,17 @@ const [showDrivingTimes, setShowDrivingTimes] = useState(false);
         throw new Error(detail || `Serviciul gratuit Valhalla a răspuns cu HTTP ${response.status}.`);
       }
 
-      const legs = data?.trip?.legs;
-      if (!Array.isArray(legs) || legs.length === 0) {
-        throw new Error('Valhalla nu a găsit un traseu pentru dimensiunile camionului introduse.');
-      }
-
-      const allPoints: Coordinates[] = [];
-      const instructions: string[] = [];
-      const steps: RouteStep[] = [];
-      legs.forEach((leg: any) => {
-        const legPoints: Coordinates[] = leg.shape ? decodePolyline6(leg.shape) : [];
-        allPoints.push(...legPoints);
-        (leg.maneuvers || []).forEach((maneuver: any) => {
-          if (maneuver.instruction) {
-            const instruction = String(maneuver.instruction);
-            instructions.push(instruction);
-            const shapeIndex = Number(maneuver.begin_shape_index ?? maneuver.end_shape_index ?? 0);
-            const coordinate = legPoints[Math.max(0, Math.min(legPoints.length - 1, shapeIndex))];
-            if (coordinate) steps.push({instruction, coordinate});
-          }
-        });
-      });
-      const summary = data.trip.summary || {};
-      const totalLength = Number(summary.length || 0);
-      const totalDuration = Number(summary.time || 0);
-      if (allPoints.length < 2) throw new Error('Valhalla a returnat un traseu fără geometrie validă.');
-
-      const validPoints = allPoints.filter(point =>
-        Number.isFinite(point.latitude) &&
-        Number.isFinite(point.longitude) &&
-        point.latitude >= 43 && point.latitude <= 49 &&
-        point.longitude >= 19 && point.longitude <= 31
-      );
-      if (validPoints.length < 2) {
-        throw new Error('Traseul primit nu conține coordonate valide pentru hartă.');
-      }
+      const rawTrips = [data?.trip, ...(Array.isArray(data?.alternates) ? data.alternates.map((item: any) => item?.trip || item) : [])];
+      const options = rawTrips.map((trip: any, index: number) => buildRouteOption(trip, index)).filter((option: RouteOption | null): option is RouteOption => option !== null).slice(0, 3);
+      if (!options.length) throw new Error('Valhalla nu a returnat un traseu valid pentru camion.');
+      setRouteOptions(options);
+      setSelectedRouteIndex(0);
+      const chosen = options[0];
       destinationCoordsRef.current = target;
-      setRouteCoords(validPoints);
-      setRouteSummary(`${totalLength.toFixed(1)} km · ${Math.round(totalDuration / 60)} min`);
-      setRouteInstructions(instructions);
-      setRouteSteps(steps);
+      setRouteCoords(chosen.coords);
+      setRouteSummary(chosen.summary);
+      setRouteInstructions(chosen.instructions);
+      setRouteSteps(chosen.steps);
       setActiveStepIndex(0);
       announcedStepRef.current = -1;
       announcedWarningsRef.current.clear();
@@ -539,17 +557,32 @@ const [showDrivingTimes, setShowDrivingTimes] = useState(false);
       setRouteSpeedLimits(['Valhalla / OpenStreetMap · datele de viteză pot fi incomplete']);
       if (targetOverride && isDriving) speakNavigation('Traseul a fost recalculat. Continuăm navigarea.');
       setNavigation(true);
-      loadSpeedCameras(validPoints);
-      loadRoadWarnings(validPoints);
-      requestAnimationFrame(() => {
-        sendMapCommand('fit', validPoints);
-      });
+      loadSpeedCameras(chosen.coords);
+      loadRoadWarnings(chosen.coords);
+      requestAnimationFrame(() => sendMapCommand('fit', chosen.coords));
     } catch (error: any) {
       Alert.alert('Traseu indisponibil', error?.message || 'A apărut o eroare la calcularea traseului.');
     } finally {
       routeRequestRef.current = false;
       setLoading(false);
     }
+  }
+
+  function selectRoute(index: number) {
+    const option = routeOptions[index];
+    if (!option) return;
+    setSelectedRouteIndex(index);
+    setRouteCoords(option.coords);
+    setRouteSummary(option.summary);
+    setRouteInstructions(option.instructions);
+    setRouteSteps(option.steps);
+    setActiveStepIndex(0);
+    announcedStepRef.current = -1;
+    announcedWarningsRef.current.clear();
+    loadSpeedCameras(option.coords);
+    loadRoadWarnings(option.coords);
+    requestAnimationFrame(() => sendMapCommand('fit', option.coords));
+    if (isDriving) speakNavigation('A fost selectat ' + option.label + '.');
   }
 
   function startTrip() {
@@ -610,6 +643,9 @@ const [showDrivingTimes, setShowDrivingTimes] = useState(false);
     setIsDriving(false);
     setNavigation(false);
     setRouteCoords([]);
+    setRouteOptions([]);
+    setSelectedRouteIndex(0);
+    destinationCoordsRef.current = null;
     setRouteSummary('');
     setRouteInstructions([]);
     setRouteSteps([]);
@@ -743,6 +779,10 @@ const [showDrivingTimes, setShowDrivingTimes] = useState(false);
             <Text style={styles.navigationLabel}>NAVIGARE ACTIVĂ · CAMION</Text>
             <Text style={styles.navigationInstruction}>{routeSteps[activeStepIndex]?.instruction || routeInstructions[0] || 'Urmează traseul albastru'}</Text>
             <Text style={styles.navigationMeta}>{routeSummary} · GPS activ</Text>
+            <TouchableOpacity style={[styles.soundToggle, voiceEnabled ? styles.soundOn : styles.soundOff]} onPress={toggleVoice}>
+              <Text style={styles.buttonText}>{voiceEnabled ? '🔊 SUNET PORNIT' : '🔇 SUNET OPRIT'}</Text>
+            </TouchableOpacity>
+            {routeOptions.length > 1 && <ScrollView horizontal showsHorizontalScrollIndicator={false} style={{marginTop:7}}>{routeOptions.map((option,index)=><TouchableOpacity key={option.id} onPress={()=>selectRoute(index)} style={{backgroundColor:selectedRouteIndex===index?'#16864A':'#34495e',padding:8,borderRadius:7,marginRight:6}}><Text style={styles.buttonText}>{option.label}</Text><Text style={{color:'#fff',fontSize:10}}>{option.summary}</Text></TouchableOpacity>)}</ScrollView>}
             <TouchableOpacity style={styles.previewButton} onPress={exitFullScreen}>
               <Text style={styles.buttonText}>IEȘIRE DIN ECRAN COMPLET</Text>
             </TouchableOpacity>
@@ -759,6 +799,7 @@ const [showDrivingTimes, setShowDrivingTimes] = useState(false);
               {'\n'}GREUTATE: {truck.weight} t | AXE: {truck.axles}
             </Text>
             {navigation && <Text style={styles.routeSummary}>{routeSummary}</Text>}
+            {routeOptions.length > 1 && <ScrollView horizontal showsHorizontalScrollIndicator={false} style={{marginVertical:5}}>{routeOptions.map((option,index)=><TouchableOpacity key={option.id} onPress={()=>selectRoute(index)} style={{backgroundColor:selectedRouteIndex===index?'#16864A':'#34495e',padding:9,borderRadius:8,marginRight:7}}><Text style={styles.buttonText}>{option.label}</Text><Text style={{color:'#fff',fontSize:11,textAlign:'center'}}>{option.summary}</Text></TouchableOpacity>)}</ScrollView>}
             {navigation && routeSpeedLimits.length > 0 && (
               <Text style={styles.speedInfo}>{routeSpeedLimits[0]}</Text>
             )}
