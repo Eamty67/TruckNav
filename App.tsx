@@ -123,6 +123,7 @@ export default function App() {
   const watchRef = useRef<number | null>(null);
   const announcedStepRef = useRef<number>(-1);
   const offRouteCountRef = useRef<number>(0);
+  const deviationDetectedRef = useRef<boolean>(false);
   const reroutingRef = useRef<boolean>(false);
   const lastRerouteAttemptRef = useRef<number>(0);
   const lastBackgroundResumeRef = useRef<number>(0);
@@ -186,20 +187,27 @@ export default function App() {
       const d = distanceMeters(position, routeCoords[i]);
       if (d < nearest) nearest = d;
     }
+    const now = Date.now();
     if (nearest <= 65) {
       offRouteCountRef.current = 0;
+      if (!deviationDetectedRef.current) return;
+      deviationDetectedRef.current = false;
+      if (now - lastRerouteAttemptRef.current < 20000) return;
+      lastRerouteAttemptRef.current = now;
+      reroutingRef.current = true;
+      NativeModules.DrivingTracking?.speak('Ai revenit pe traseu. Actualizez instrucțiunile de navigație.').catch(() => {});
+      calculateRoute().finally(() => { reroutingRef.current = false; });
       return;
     }
+    deviationDetectedRef.current = true;
     offRouteCountRef.current += 1;
-    const now = Date.now();
     if (offRouteCountRef.current < 2 || now - lastRerouteAttemptRef.current < 20000) return;
     offRouteCountRef.current = 0;
+    deviationDetectedRef.current = false;
     lastRerouteAttemptRef.current = now;
     reroutingRef.current = true;
     NativeModules.DrivingTracking?.speak('Ai părăsit traseul. Recalculez ruta.').catch(() => {});
-    calculateRoute().finally(() => {
-      reroutingRef.current = false;
-    });
+    calculateRoute().finally(() => { reroutingRef.current = false; });
   }, [isDriving, position, routeCoords]);
 
   useEffect(() => {
@@ -532,6 +540,7 @@ export default function App() {
       setRouteSteps(steps);
       announcedStepRef.current = -1;
       offRouteCountRef.current = 0;
+      deviationDetectedRef.current = false;
       announcedWarningsRef.current.clear();
       setActiveStepIndex(0);
       setRouteSpeedLimits(['Valhalla / OpenStreetMap · datele de viteză pot fi incomplete']);
@@ -575,6 +584,7 @@ export default function App() {
     setActiveStepIndex(0);
     announcedStepRef.current = -1;
     offRouteCountRef.current = 0;
+    deviationDetectedRef.current = false;
     lastRerouteAttemptRef.current = 0;
     setIsDriving(true);
     setNavigation(true);
