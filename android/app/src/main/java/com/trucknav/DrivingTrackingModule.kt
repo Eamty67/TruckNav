@@ -120,6 +120,7 @@ class DrivingTrackingModule(private val context: ReactApplicationContext) : Reac
         .putString("truck_json", truckJson)
         .putBoolean("active", true)
         .putLong("last_reroute_at", 0L)
+        .putLong("reroute_at", 0L)
         .putInt("off_route_count", 0)
         .apply()
       promise.resolve(true)
