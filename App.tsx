@@ -20,6 +20,7 @@ type TruckSettings = {
 type SavedDestination = {id: string; name: string};
 type SpeedCamera = {id: string; latitude: number; longitude: number; maxspeed?: string};
 type RouteStep = {instruction: string; coordinate: Coordinates};
+type TrafficFeature = {id: string; latitude: number; longitude: number; kind: 'SEMAFOR' | 'INDICATOR'; label: string; distance?: number};
 
 const INITIAL_REGION = {
   latitude: 44.4268,
@@ -93,6 +94,8 @@ export default function App() {
   const [routeInstructions, setRouteInstructions] = useState<string[]>([]);
   const [routeSteps, setRouteSteps] = useState<RouteStep[]>([]);
   const [activeStepIndex, setActiveStepIndex] = useState(0);
+  const [trafficFeatures, setTrafficFeatures] = useState<TrafficFeature[]>([]);
+  const [activeTrafficIndex, setActiveTrafficIndex] = useState(0);
   const [speedCameras, setSpeedCameras] = useState<SpeedCamera[]>([]);
   const [routeSpeedLimits, setRouteSpeedLimits] = useState<string[]>([]);
   const [savedDestinations, setSavedDestinations] = useState<SavedDestination[]>([]);
@@ -128,6 +131,14 @@ export default function App() {
       setActiveStepIndex(index => Math.min(index + 1, routeSteps.length - 1));
     }
   }, [isDriving, position, routeSteps, activeStepIndex]);
+
+  useEffect(() => {
+    if (!isDriving || !position || trafficFeatures.length === 0) return;
+    const next = trafficFeatures[activeTrafficIndex];
+    if (next && distanceMeters(position, next) < 28 && activeTrafficIndex < trafficFeatures.length - 1) {
+      setActiveTrafficIndex(index => Math.min(index + 1, trafficFeatures.length - 1));
+    }
+  }, [isDriving, position, trafficFeatures, activeTrafficIndex]);
 
   useEffect(() => {
     if (!isDriving || !mapReady || !position) return;
@@ -269,6 +280,51 @@ export default function App() {
     }
   }
 
+  async function loadTrafficFeatures(points: Coordinates[]) {
+    setTrafficFeatures([]);
+    setActiveTrafficIndex(0);
+    if (points.length < 2) return;
+    const south = Math.max(43.3, Math.min(...points.map(p => p.latitude)) - 0.008);
+    const north = Math.min(48.4, Math.max(...points.map(p => p.latitude)) + 0.008);
+    const west = Math.max(20.2, Math.min(...points.map(p => p.longitude)) - 0.01);
+    const east = Math.min(29.9, Math.max(...points.map(p => p.longitude)) + 0.01);
+    if (south >= north || west >= east) return;
+    const query = `[out:json][timeout:25];(node["highway"="traffic_signals"](${south},${west},${north},${east});node["traffic_sign"](${south},${west},${north},${east});node["highway"="stop"](${south},${west},${north},${east});node["highway"="give_way"](${south},${west},${north},${east});node["maxspeed"](${south},${west},${north},${east}););out body;`;
+    try {
+      const response = await fetch(OVERPASS_URL, {
+        method: 'POST',
+        headers: {'Content-Type': 'application/x-www-form-urlencoded; charset=UTF-8'},
+        body: `data=${encodeURIComponent(query)}`,
+      });
+      if (!response.ok) throw new Error(`Overpass HTTP ${response.status}`);
+      const data = await response.json();
+      const features: TrafficFeature[] = (data.elements || []).map((item: any) => {
+        const tags = item.tags || {};
+        const isSignal = tags.highway === 'traffic_signals';
+        let label = isSignal ? 'SEMAFOR' : tags.highway === 'stop' ? 'STOP' : tags.highway === 'give_way' ? 'CEDEAZĂ TRECEREA' : tags.maxspeed ? `LIMITĂ ${tags.maxspeed}` : tags.traffic_sign ? `INDICATOR: ${String(tags.traffic_sign).replace(/_/g, ' ')}` : 'INDICATOR';
+        return {
+          id: String(item.id),
+          latitude: Number(item.lat),
+          longitude: Number(item.lon),
+          kind: isSignal ? 'SEMAFOR' : 'INDICATOR',
+          label,
+        } as TrafficFeature;
+      }).filter((item: TrafficFeature) =>
+        Number.isFinite(item.latitude) && Number.isFinite(item.longitude) &&
+        points.some(point => distanceMeters(point, item) <= 65)
+      );
+      features.sort((a, b) => {
+        const da = Math.min(...points.map(p => distanceMeters(p, a)));
+        const db = Math.min(...points.map(p => distanceMeters(p, b)));
+        return da - db;
+      });
+      setTrafficFeatures(features);
+    } catch (error) {
+      console.log('Indicatoare/semafoare OSM indisponibile:', error);
+      setTrafficFeatures([]);
+    }
+  }
+
   async function calculateRoute() {
     Keyboard.dismiss();
     if (!position) {
@@ -365,6 +421,7 @@ export default function App() {
       setRouteSpeedLimits(['Valhalla / OpenStreetMap · datele de viteză pot fi incomplete']);
       setNavigation(true);
       loadSpeedCameras(validPoints);
+      loadTrafficFeatures(validPoints);
       requestAnimationFrame(() => {
         mapRef.current?.fitToCoordinates(validPoints, {
           edgePadding: {top: 80, right: 55, bottom: 240, left: 55},
@@ -388,6 +445,7 @@ export default function App() {
       return;
     }
     setActiveStepIndex(0);
+    setActiveTrafficIndex(0);
     setIsDriving(true);
     setNavigation(true);
     requestAnimationFrame(() => {
@@ -437,6 +495,8 @@ export default function App() {
     setRouteInstructions([]);
     setRouteSteps([]);
     setActiveStepIndex(0);
+    setTrafficFeatures([]);
+    setActiveTrafficIndex(0);
     setSpeedCameras([]);
     setRouteSpeedLimits([]);
   }
@@ -580,6 +640,9 @@ export default function App() {
                 />
               </>
             )}
+            {isDriving && trafficFeatures[activeTrafficIndex] && (
+              <Marker coordinate={{latitude: trafficFeatures[activeTrafficIndex].latitude, longitude: trafficFeatures[activeTrafficIndex].longitude}} title={trafficFeatures[activeTrafficIndex].label} description="Date OpenStreetMap · pot fi incomplete" pinColor={trafficFeatures[activeTrafficIndex].kind === 'SEMAFOR' ? 'orange' : 'yellow'} />
+            )}
             {speedCameras.map(camera => (
               <Marker key={camera.id} coordinate={{latitude: camera.latitude, longitude: camera.longitude}} title="Cameră radar fixă (OpenStreetMap)" description={camera.maxspeed ? `Limită mapată: ${camera.maxspeed}` : 'Limită de viteză neprecizată'} pinColor="red" />
             ))}
@@ -598,6 +661,10 @@ export default function App() {
             <Text style={styles.navigationLabel}>NAVIGARE ACTIVĂ · CAMION</Text>
             <Text style={styles.navigationInstruction}>{routeSteps[activeStepIndex]?.instruction || routeInstructions[0] || 'Urmează traseul albastru'}</Text>
             <Text style={styles.navigationMeta}>{routeSummary} · GPS activ</Text>
+            {trafficFeatures[activeTrafficIndex] && <View style={styles.trafficAlert}>
+              <Text style={styles.trafficAlertTitle}>{trafficFeatures[activeTrafficIndex].kind === 'SEMAFOR' ? '🚦 SEMAFOR ÎN FAȚĂ' : '⚠ INDICATOR ÎN FAȚĂ'}</Text>
+              <Text style={styles.trafficAlertText}>{trafficFeatures[activeTrafficIndex].label} · {Math.max(0, Math.round(distanceMeters(position || trafficFeatures[activeTrafficIndex], trafficFeatures[activeTrafficIndex])))} m</Text>
+            </View>}
             <TouchableOpacity style={styles.previewButton} onPress={exitFullScreen}>
               <Text style={styles.buttonText}>IEȘIRE DIN ECRAN COMPLET</Text>
             </TouchableOpacity>
@@ -668,6 +735,9 @@ const styles = StyleSheet.create({
   navigationLabel: {color: '#43D17D', fontWeight: 'bold', fontSize: 11, marginBottom: 5},
   navigationInstruction: {color: '#fff', fontSize: 17, fontWeight: 'bold', lineHeight: 23},
   navigationMeta: {color: '#8fd4ff', fontSize: 12, marginTop: 6},
+  trafficAlert: {backgroundColor: '#FFF1C2', padding: 8, borderRadius: 8, marginTop: 8},
+  trafficAlertTitle: {color: '#7A3E00', fontSize: 12, fontWeight: 'bold'},
+  trafficAlertText: {color: '#4B3515', fontSize: 12, marginTop: 3},
   previewButton: {alignSelf: 'flex-start', backgroundColor: '#34495e', padding: 8, borderRadius: 7, marginTop: 9},
   stopTripButton: {position: 'absolute', bottom: 22, left: 18, right: 18, backgroundColor: '#B83232', padding: 16, borderRadius: 12, elevation: 8},
   blueButton: {backgroundColor: '#1674C5', padding: 12, borderRadius: 8, marginTop: 6},
