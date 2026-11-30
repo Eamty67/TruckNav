@@ -200,13 +200,13 @@ export default function DrivingTimes({onBack, gpsSpeedKmh, gpsTimestamp}: {onBac
           {text: 'DA · PAUZĂ 45 MIN', onPress: () => {
             changeActivity('break');
             NativeModules.DrivingTracking?.startBreakTimer?.(Date.now())
-              .catch((e: any) => Alert.alert('Cronometru indisponibil', e?.message || 'Nu am putut porni avertizările pentru pauză.'));
+              ?.catch((e: any) => Alert.alert('Cronometru indisponibil', e?.message || 'Nu am putut porni avertizările pentru pauză.'));
           }},
         ],
       );
       return;
     }
-    if (type !== 'break') NativeModules.DrivingTracking?.cancelBreakTimer?.().catch(() => {});
+    if (type !== 'break') NativeModules.DrivingTracking?.cancelBreakTimer?.()?.catch(() => {});
     changeActivity(type);
   }
 
