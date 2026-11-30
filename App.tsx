@@ -385,6 +385,7 @@ export default function App() {
           {lat: routeStart.latitude, lon: routeStart.longitude},
           {lat: target.latitude, lon: target.longitude},
         ],
+        alternates: 2,
         costing: 'truck',
         costing_options: {
           truck: {
@@ -418,43 +419,47 @@ export default function App() {
         throw new Error(detail || `Serviciul gratuit Valhalla a răspuns cu HTTP ${response.status}.`);
       }
 
-      const legs = data?.trip?.legs;
-      if (!Array.isArray(legs) || legs.length === 0) {
-        throw new Error('Valhalla nu a găsit un traseu pentru dimensiunile camionului introduse.');
-      }
-
-      const allPoints: Coordinates[] = [];
-      const instructions: string[] = [];
-      legs.forEach((leg: any) => {
-        if (leg.shape) allPoints.push(...decodePolyline6(leg.shape));
-        (leg.maneuvers || []).forEach((maneuver: any) => {
-          if (maneuver.instruction) instructions.push(String(maneuver.instruction));
+      const candidateTrips = [data.trip, ...(Array.isArray(data.alternates) ? data.alternates.map((item: any) => item.trip || item) : [])];
+      const options: RouteOption[] = candidateTrips.slice(0, 3).map((trip: any, index: number) => {
+        const legs = trip?.legs;
+        if (!Array.isArray(legs) || legs.length === 0) return null;
+        const points: Coordinates[] = [];
+        const instructions: string[] = [];
+        legs.forEach((leg: any) => {
+          if (leg.shape) points.push(...decodePolyline6(leg.shape));
+          (leg.maneuvers || []).forEach((maneuver: any) => {
+            if (maneuver.instruction) instructions.push(String(maneuver.instruction));
+          });
         });
-      });
-      const summary = data.trip.summary || {};
-      const totalLength = Number(summary.length || 0);
-      const totalDuration = Number(summary.time || 0);
-      if (allPoints.length < 2) throw new Error('Valhalla a returnat un traseu fără geometrie validă.');
-
-      const validPoints = allPoints.filter(point =>
-        Number.isFinite(point.latitude) &&
-        Number.isFinite(point.longitude) &&
-        point.latitude >= 43 && point.latitude <= 49 &&
-        point.longitude >= 19 && point.longitude <= 31
-      );
-      if (validPoints.length < 2) {
-        throw new Error('Traseul primit nu conține coordonate valide pentru hartă.');
-      }
-      routeCoordsRef.current = validPoints;
+        const validPoints = points.filter(point => Number.isFinite(point.latitude) && Number.isFinite(point.longitude) && point.latitude >= 43 && point.latitude <= 49 && point.longitude >= 19 && point.longitude <= 31);
+        if (validPoints.length < 2) return null;
+        const summary = trip.summary || {};
+        return {id: 'route-' + (index + 1), name: 'Ruta ' + (index + 1), coords: validPoints, summary: Number(summary.length || 0).toFixed(1) + ' km · ' + Math.round(Number(summary.time || 0) / 60) + ' min', instructions};
+      }).filter(Boolean) as RouteOption[];
+      if (!options.length) throw new Error('Valhalla nu a returnat niciun traseu valid pentru camion.');
+      const chosen = options[0];
+      setRouteOptions(options);
+      setSelectedRouteIndex(0);
+      setPreviewTarget(target);
+      setRouteCoords(chosen.coords);
+      setRouteSummary(chosen.summary);
+      setRouteInstructions(chosen.instructions);
       destinationCoordsRef.current = target;
-      navigationRef.current = true;
       offRouteCountRef.current = 0;
-      setRouteCoords(validPoints);
-      setRouteSummary(`${totalLength.toFixed(1)} km · ${Math.round(totalDuration / 60)} min`);
-      setRouteInstructions(instructions);
-      setRouteSpeedLimits(['Valhalla / OpenStreetMap · datele de viteză pot fi incomplete']);
-      setNavigation(true);
-      loadSpeedCameras(validPoints);
+      if (automatic) {
+        routeCoordsRef.current = chosen.coords;
+        navigationRef.current = true;
+        setNavigation(true);
+        setRouteSpeedLimits(['Traseu recalculat automat · OpenStreetMap / Valhalla']);
+        loadSpeedCameras(chosen.coords);
+      } else {
+        navigationRef.current = false;
+        routeCoordsRef.current = [];
+        setNavigation(false);
+        setRouteSpeedLimits(['Alege una dintre rute, apoi apasă PORNEȘTE NAVIGAȚIA']);
+        setSpeedCameras([]);
+        setRoadFeatures([]);
+      }
     } catch (error: any) {
       if (!automatic) {
         Alert.alert('Traseu indisponibil', error?.message || 'A apărut o eroare la calcularea traseului.');
