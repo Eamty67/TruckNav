@@ -129,6 +129,33 @@ function distanceToRouteMeters(point: Coordinates, route: Coordinates[]): number
   for (let i = 0; i < route.length - 1; i++) best = Math.min(best, distanceToSegmentMeters(point, route[i], route[i + 1]));
   return best;
 }
+
+function routeProgressMeters(point: Coordinates, route: Coordinates[]): number {
+  if (route.length < 2) return 0;
+  const scaleY = 111320;
+  const scaleX = 111320 * Math.cos(point.latitude * Math.PI / 180);
+  let cumulative = 0;
+  let bestDistance = Infinity;
+  let bestProgress = 0;
+  for (let i = 0; i < route.length - 1; i++) {
+    const start = route[i];
+    const end = route[i + 1];
+    const bx = (end.longitude - start.longitude) * scaleX;
+    const by = (end.latitude - start.latitude) * scaleY;
+    const px = (point.longitude - start.longitude) * scaleX;
+    const py = (point.latitude - start.latitude) * scaleY;
+    const lengthSquared = bx * bx + by * by;
+    const t = lengthSquared > 0 ? Math.max(0, Math.min(1, (px * bx + py * by) / lengthSquared)) : 0;
+    const distance = Math.hypot(px - t * bx, py - t * by);
+    const segmentLength = distanceMeters(start, end);
+    if (distance < bestDistance) {
+      bestDistance = distance;
+      bestProgress = cumulative + t * segmentLength;
+    }
+    cumulative += segmentLength;
+  }
+  return bestProgress;
+}
 function buildRouteOption(trip: any, index: number): RouteOption | null {
   if (!Array.isArray(trip?.legs) || !trip.legs.length) return null;
   const coords: Coordinates[] = [];
@@ -213,6 +240,8 @@ const [showDrivingTimes, setShowDrivingTimes] = useState(false);
   const [speedCameras, setSpeedCameras] = useState<SpeedCamera[]>([]);
   const [roadWarnings, setRoadWarnings] = useState<RoadWarning[]>([]);
   const announcedWarningsRef = useRef<Set<string>>(new Set());
+  const passedWarningsRef = useRef<Set<string>>(new Set());
+  const lastWarningDistancesRef = useRef<Map<string, number>>(new Map());
   const [routeSpeedLimits, setRouteSpeedLimits] = useState<string[]>([]);
   const [savedDestinations, setSavedDestinations] = useState<SavedDestination[]>([]);
   const [truck, setTruck] = useState<TruckSettings>({
@@ -273,35 +302,54 @@ const [showDrivingTimes, setShowDrivingTimes] = useState(false);
   }
 
   useEffect(() => {
-    if (!isDriving || !position || routeSteps.length === 0) return;
-    const next = routeSteps[activeStepIndex];
+    if (!isDriving || !position || routeSteps.length === 0 || routeCoords.length < 2) return;
+    const currentProgress = routeProgressMeters(position, routeCoords);
+    let nextIndex = activeStepIndex;
+    while (nextIndex < routeSteps.length - 1) {
+      const stepProgress = routeProgressMeters(routeSteps[nextIndex].coordinate, routeCoords);
+      if (currentProgress > stepProgress + 20) nextIndex += 1;
+      else break;
+    }
+    if (nextIndex !== activeStepIndex) {
+      setActiveStepIndex(nextIndex);
+      announcedStepRef.current = -1;
+      return;
+    }
+    const next = routeSteps[nextIndex];
     if (!next) return;
-    const distanceToManeuver = distanceMeters(position, next.coordinate);
-    if (distanceToManeuver < 650 && announcedStepRef.current !== activeStepIndex) {
-      announcedStepRef.current = activeStepIndex;
+    const remaining = routeProgressMeters(next.coordinate, routeCoords) - currentProgress;
+    if (remaining <= 650 && remaining >= -20 && announcedStepRef.current !== nextIndex) {
+      announcedStepRef.current = nextIndex;
       speakNavigation(next.instruction);
     }
-    if (distanceToManeuver < 45 && activeStepIndex < routeSteps.length - 1) {
-      setActiveStepIndex(index => Math.min(index + 1, routeSteps.length - 1));
-    }
-  }, [isDriving, position, routeSteps, activeStepIndex]);
+  }, [isDriving, position, routeSteps, routeCoords, activeStepIndex]);
 
   useEffect(() => {
-    if (!isDriving || !position || roadWarnings.length === 0) return;
+    if (!isDriving || !position || roadWarnings.length === 0 || routeCoords.length < 2) return;
+    const currentProgress = routeProgressMeters(position, routeCoords);
     for (const warning of roadWarnings) {
+      const id = warning.id;
+      if (passedWarningsRef.current.has(id)) continue;
       const distance = distanceMeters(position, warning);
+      const warningProgress = routeProgressMeters(warning, routeCoords);
+      const progressPast = currentProgress - warningProgress;
+      const previousDistance = lastWarningDistancesRef.current.get(id);
+      if (progressPast > 12) {
+        passedWarningsRef.current.add(id);
+        lastWarningDistancesRef.current.delete(id);
+        continue;
+      }
       const stages = [
-        {key: '100', limit: 100, prefix: 'În aproximativ 100 de metri. '},
+        {key: '150', limit: 150, prefix: 'În aproximativ 150 de metri. '},
         {key: '50', limit: 50, prefix: 'În aproximativ 50 de metri. '},
         {key: '10', limit: 10, prefix: 'Atenție, în aproximativ 10 metri. '},
-        {key: 'now', limit: 4, prefix: 'Atenție, chiar aici. '},
       ];
-      const nextStage = stages.find(stage =>
-        distance <= stage.limit &&
-        !announcedWarningsRef.current.has(warning.id + ':' + stage.key)
-      );
-      if (!nextStage) continue;
-      announcedWarningsRef.current.add(warning.id + ':' + nextStage.key);
+      const nextStage = previousDistance === undefined
+        ? (distance <= 10 ? stages[2] : distance <= 50 ? stages[1] : distance <= 150 ? stages[0] : undefined)
+        : stages.find(stage => previousDistance > stage.limit && distance <= stage.limit);
+      lastWarningDistancesRef.current.set(id, distance);
+      if (!nextStage || announcedWarningsRef.current.has(id + ':' + nextStage.key)) continue;
+      announcedWarningsRef.current.add(id + ':' + nextStage.key);
       const instruction = warning.announcement
         .replace(/^Atenție, peste aproximativ 100 de metri urmează /i, '')
         .replace(/^Atenție, peste aproximativ 100 de metri este /i, '')
@@ -309,7 +357,7 @@ const [showDrivingTimes, setShowDrivingTimes] = useState(false);
       speakNavigation(nextStage.prefix + instruction);
       break;
     }
-  }, [isDriving, position, roadWarnings]);
+  }, [isDriving, position, roadWarnings, routeCoords]);
 
   useEffect(() => {
     if (!isDriving || !mapReady || !position) return;
@@ -464,6 +512,8 @@ const [showDrivingTimes, setShowDrivingTimes] = useState(false);
   async function loadRoadWarnings(points: Coordinates[]) {
     setRoadWarnings([]);
     announcedWarningsRef.current.clear();
+    passedWarningsRef.current.clear();
+    lastWarningDistancesRef.current.clear();
     if (points.length < 2) return;
     const stride = Math.max(1, Math.floor(points.length / 35));
     const samples = points.filter((_, index) => index % stride === 0);
@@ -630,6 +680,8 @@ const [showDrivingTimes, setShowDrivingTimes] = useState(false);
       setActiveStepIndex(0);
       announcedStepRef.current = -1;
       announcedWarningsRef.current.clear();
+    passedWarningsRef.current.clear();
+    lastWarningDistancesRef.current.clear();
       offRouteCountRef.current = 0;
       setRouteSpeedLimits(['Valhalla / OpenStreetMap · datele de viteză pot fi incomplete']);
       if (targetOverride && isDriving) speakNavigation('Traseul a fost recalculat. Continuăm navigarea.');
@@ -656,6 +708,8 @@ const [showDrivingTimes, setShowDrivingTimes] = useState(false);
     setActiveStepIndex(0);
     announcedStepRef.current = -1;
     announcedWarningsRef.current.clear();
+    passedWarningsRef.current.clear();
+    lastWarningDistancesRef.current.clear();
     loadSpeedCameras(option.coords);
     loadRoadWarnings(option.coords);
     requestAnimationFrame(() => sendMapCommand('fit', option.coords));
@@ -730,6 +784,8 @@ const [showDrivingTimes, setShowDrivingTimes] = useState(false);
     setSpeedCameras([]);
     setRoadWarnings([]);
     announcedWarningsRef.current.clear();
+    passedWarningsRef.current.clear();
+    lastWarningDistancesRef.current.clear();
     setRouteSpeedLimits([]);
   }
 
