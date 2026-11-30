@@ -190,6 +190,26 @@ export default function DrivingTimes({onBack, gpsSpeedKmh, gpsTimestamp}: {onBac
     }
   }
 
+  function selectActivity(type: Activity) {
+    if (type === 'rest') {
+      Alert.alert(
+        'REPAUS',
+        'Începi acum o pauză de 45 de minute?',
+        [
+          {text: 'NU · REPAUS', style: 'cancel', onPress: () => changeActivity('rest')},
+          {text: 'DA · PAUZĂ 45 MIN', onPress: () => {
+            changeActivity('break');
+            NativeModules.DrivingTracking?.startBreakTimer?.(Date.now())
+              .catch((e: any) => Alert.alert('Cronometru indisponibil', e?.message || 'Nu am putut porni avertizările pentru pauză.'));
+          }},
+        ],
+      );
+      return;
+    }
+    if (type !== 'break') NativeModules.DrivingTracking?.cancelBreakTimer?.().catch(() => {});
+    changeActivity(type);
+  }
+
   async function importDdd() {
     if (!NativeModules.DrivingTracking?.importDdd) {
       Alert.alert('Import indisponibil', 'Funcția va fi disponibilă după instalarea noii versiuni TruckNav.');
@@ -236,11 +256,19 @@ export default function DrivingTimes({onBack, gpsSpeedKmh, gpsTimestamp}: {onBac
       <Text style={styles.section}>ÎNREGISTREAZĂ ACTIVITATEA</Text>
       <View style={styles.activityGrid}>
         {(['driving', 'break', 'rest', 'work', 'stop'] as Activity[]).map(type => (
-          <TouchableOpacity key={type} style={[styles.activityButton, saved.activity === type && styles.activeButton, type === 'driving' && styles.driveButton]} onPress={() => changeActivity(type)}>
+          <TouchableOpacity key={type} style={[styles.activityButton, saved.activity === type && styles.activeButton, type === 'driving' && styles.driveButton]} onPress={() => selectActivity(type)}>
             <Text style={styles.buttonText}>{LABELS[type]}</Text>
           </TouchableOpacity>
         ))}
       </View>
+
+      {saved.activity === 'break' && (
+        <View style={styles.metricCard}>
+          <Text style={styles.metricLabel}>CRONOMETRU PAUZĂ</Text>
+          <Text style={styles.metricValue}>{durationText(Math.max(0, 45 * 60000 - currentElapsed))} până la 45:00</Text>
+          <Text style={styles.hint}>Avertizare cu bip și voce la 15 și 45 de minute. Cronometrul este păstrat de serviciul Android și continuă dacă aplicația trece în fundal.</Text>
+        </View>
+      )}
 
       <Text style={styles.section}>LIMITE ȘI TIMP RĂMAS</Text>
       <View style={styles.metricCard}>
