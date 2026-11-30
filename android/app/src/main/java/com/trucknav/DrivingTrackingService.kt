@@ -88,7 +88,7 @@ class DrivingTrackingService : Service(), LocationListener {
       breakTts = TextToSpeech(this) { status ->
         if (status == TextToSpeech.SUCCESS) {
           try {
-            breakTts?.language = Locale("ro", "RO")
+            breakTts?.setLanguage(Locale("ro", "RO"))
             breakTts?.setSpeechRate(0.95f)
             breakTts?.speak(message, TextToSpeech.QUEUE_FLUSH, null, "trucknav-break-" + System.currentTimeMillis())
           } catch (_: Exception) {}
