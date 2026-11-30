@@ -19,6 +19,7 @@ type TruckSettings = {
 };
 type SavedDestination = {id: string; name: string};
 type SpeedCamera = {id: string; latitude: number; longitude: number; maxspeed?: string};
+type RoadWarning = {id: string; latitude: number; longitude: number; kind: 'signal' | 'sign'; title: string};
 type RouteStep = {instruction: string; coordinate: Coordinates};
 
 const INITIAL_REGION = {
@@ -41,8 +42,10 @@ const MAP_HTML = `<!DOCTYPE html>
  const map=L.map('map',{zoomControl:false}).setView([44.4268,26.1025],7);
  L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png',{maxZoom:19,attribution:'© OpenStreetMap contributors'}).addTo(map);
  let routeLayer=null,routeOutline=null,truckMarker=null,destinationMarker=null,cameraLayer=L.layerGroup().addTo(map);
+ let warningLayer=L.layerGroup().addTo(map);
  const truckIcon=L.divIcon({className:'',html:'<div id="truck-icon" class="truck-icon">🚛</div>',iconSize:[38,38],iconAnchor:[19,19]});
  const cameraIcon=L.divIcon({className:'',html:'<div class="camera-dot"></div>',iconSize:[17,17],iconAnchor:[8,8]});
+ const warningIcon=(kind)=>L.divIcon({className:'',html:'<div style="font-size:23px;text-shadow:0 1px 3px #fff">'+(kind==='signal'?'🚦':'⚠️')+'</div>',iconSize:[26,26],iconAnchor:[13,13]});
  const coords=points=>(points||[]).map(p=>[p.latitude,p.longitude]);
  window.TruckNavMap={
   center:function(p){if(p&&Number.isFinite(p.latitude)&&Number.isFinite(p.longitude))map.setView([p.latitude,p.longitude],17,{animate:true});},
@@ -56,6 +59,7 @@ const MAP_HTML = `<!DOCTYPE html>
     destinationMarker=L.marker([end.latitude,end.longitude]).addTo(map).bindPopup('Destinație');
    }else{if(routeOutline){map.removeLayer(routeOutline);routeOutline=null;}if(routeLayer){map.removeLayer(routeLayer);routeLayer=null;}if(destinationMarker){map.removeLayer(destinationMarker);destinationMarker=null;}}
    cameraLayer.clearLayers();(d.speedCameras||[]).forEach(c=>L.marker([c.latitude,c.longitude],{icon:cameraIcon}).addTo(cameraLayer).bindPopup('Cameră radar fixă OSM'+(c.maxspeed?' · '+c.maxspeed:'')));
+   warningLayer.clearLayers();(d.roadWarnings||[]).forEach(w=>L.marker([w.latitude,w.longitude],{icon:warningIcon(w.kind)}).addTo(warningLayer).bindPopup(w.title));
    if(d.position){const p=[d.position.latitude,d.position.longitude];if(!truckMarker)truckMarker=L.marker(p,{icon:truckIcon,zIndexOffset:1000}).addTo(map);else truckMarker.setLatLng(p);
     const el=truckMarker.getElement();if(el){const inner=el.querySelector('#truck-icon');if(inner)inner.style.transform='rotate('+(Number(d.gpsHeading)||0)+'deg)';}
     if(d.isDriving)map.setView(p,17,{animate:true});
@@ -134,6 +138,8 @@ export default function App() {
   const [routeSteps, setRouteSteps] = useState<RouteStep[]>([]);
   const [activeStepIndex, setActiveStepIndex] = useState(0);
   const [speedCameras, setSpeedCameras] = useState<SpeedCamera[]>([]);
+  const [roadWarnings, setRoadWarnings] = useState<RoadWarning[]>([]);
+  const announcedWarningsRef = useRef<Set<string>>(new Set());
   const [routeSpeedLimits, setRouteSpeedLimits] = useState<string[]>([]);
   const [savedDestinations, setSavedDestinations] = useState<SavedDestination[]>([]);
   const [truck, setTruck] = useState<TruckSettings>({
@@ -153,8 +159,8 @@ export default function App() {
   }, []);
 
   useEffect(() => {
-    if (mapReady) sendMapCommand('update', {position, routeCoords, speedCameras, isDriving, gpsHeading});
-  }, [mapReady, position, routeCoords, speedCameras, isDriving, gpsHeading]);
+    if (mapReady) sendMapCommand('update', {position, routeCoords, speedCameras, roadWarnings, isDriving, gpsHeading});
+  }, [mapReady, position, routeCoords, speedCameras, roadWarnings, isDriving, gpsHeading]);
 
   useEffect(() => {
     if (mapReady && position && routeCoords.length < 2) {
@@ -177,6 +183,22 @@ export default function App() {
       setActiveStepIndex(index => Math.min(index + 1, routeSteps.length - 1));
     }
   }, [isDriving, position, routeSteps, activeStepIndex]);
+
+  useEffect(() => {
+    if (!isDriving || !position || roadWarnings.length === 0) return;
+    const warning = roadWarnings.find(item =>
+      !announcedWarningsRef.current.has(item.id) &&
+      distanceMeters(position, item) < 350
+    );
+    if (!warning) return;
+    announcedWarningsRef.current.add(warning.id);
+    const message = warning.kind === 'signal'
+      ? 'Atenție, urmează o intersecție cu semafor.'
+      : `Atenție, ${warning.title}.`;
+    NativeModules.DrivingTracking?.speak(message).catch((error: any) =>
+      console.log('Avertizare rutieră vocală indisponibilă:', error),
+    );
+  }, [isDriving, position, roadWarnings]);
 
   useEffect(() => {
     if (!isDriving || !mapReady || !position) return;
@@ -315,6 +337,57 @@ export default function App() {
     }
   }
 
+  async function loadRoadWarnings(points: Coordinates[]) {
+    setRoadWarnings([]);
+    announcedWarningsRef.current.clear();
+    if (points.length < 2) return;
+    const stride = Math.max(1, Math.floor(points.length / 35));
+    const samples = points.filter((_, index) => index % stride === 0);
+    const clauses = samples.map(point => {
+      const lat = point.latitude.toFixed(5);
+      const lon = point.longitude.toFixed(5);
+      return `node(around:65,${lat},${lon})[highway=traffic_signals];
+        node(around:65,${lat},${lon})[traffic_sign];
+        node(around:65,${lat},${lon})[maxheight];
+        node(around:65,${lat},${lon})[maxweight];
+        node(around:65,${lat},${lon})[maxwidth];
+        node(around:65,${lat},${lon})[hgv];`;
+    }).join('');
+    const query = `[out:json][timeout:25];(${clauses});out body;`;
+    try {
+      const response = await fetch(OVERPASS_URL, {
+        method: 'POST',
+        headers: {'Content-Type': 'application/x-www-form-urlencoded; charset=UTF-8'},
+        body: `data=${encodeURIComponent(query)}`,
+      });
+      if (!response.ok) throw new Error(`Overpass HTTP ${response.status}`);
+      const data = await response.json();
+      const warnings: RoadWarning[] = (data.elements || []).map((item: any) => {
+        const tags = item.tags || {};
+        const isSignal = tags.highway === 'traffic_signals';
+        const details: string[] = [];
+        if (tags.maxheight) details.push(`înălțime maximă ${tags.maxheight} metri`);
+        if (tags.maxweight) details.push(`greutate maximă ${tags.maxweight} tone`);
+        if (tags.maxwidth) details.push(`lățime maximă ${tags.maxwidth} metri`);
+        if (tags.hgv === 'no') details.push('acces interzis camioanelor');
+        if (tags.traffic_sign) details.push(`indicator ${String(tags.traffic_sign).replace(/[_;]/g, ' ')}`);
+        return {
+          id: String(item.id),
+          latitude: Number(item.lat),
+          longitude: Number(item.lon),
+          kind: isSignal ? 'signal' as const : 'sign' as const,
+          title: isSignal ? 'Semafor / intersecție semaforizată · date OpenStreetMap' :
+            (details.length ? 'Atenție: ' + details.join(' · ') : 'Indicator rutier · date OpenStreetMap'),
+        };
+      }).filter((item: RoadWarning) => Number.isFinite(item.latitude) && Number.isFinite(item.longitude));
+      const unique = Array.from(new Map(warnings.map(item => [item.id, item])).values());
+      setRoadWarnings(unique);
+    } catch (error) {
+      console.log('Indicatoare și semafoare OSM indisponibile:', error);
+      setRoadWarnings([]);
+    }
+  }
+
   async function calculateRoute() {
     Keyboard.dismiss();
     if (!position) {
@@ -411,6 +484,7 @@ export default function App() {
       setRouteSpeedLimits(['Valhalla / OpenStreetMap · datele de viteză pot fi incomplete']);
       setNavigation(true);
       loadSpeedCameras(validPoints);
+      loadRoadWarnings(validPoints);
       requestAnimationFrame(() => {
         sendMapCommand('fit', validPoints);
       });
@@ -482,6 +556,8 @@ export default function App() {
     setRouteSteps([]);
     setActiveStepIndex(0);
     setSpeedCameras([]);
+    setRoadWarnings([]);
+    announcedWarningsRef.current.clear();
     setRouteSpeedLimits([]);
   }
 
