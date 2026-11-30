@@ -109,7 +109,7 @@ function numberOrThrow(value: string, label: string): number {
 }
 
 export default function App() {
-  const mapRef = useRef<WebView>(null);
+  const mapRef = useRef<WebView | null>(null);
   const watchRef = useRef<number | null>(null);
   function sendMapCommand(command: 'center' | 'fit' | 'update', payload: any) {
     mapRef.current?.injectJavaScript(`window.TruckNavMap && window.TruckNavMap.${command}(${JSON.stringify(payload)}); true;`);
