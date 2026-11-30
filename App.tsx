@@ -332,7 +332,6 @@ export default function App() {
       const steps: RouteStep[] = [];
       legs.forEach((leg: any) => {
         const legPoints: Coordinates[] = leg.shape ? decodePolyline6(leg.shape) : [];
-        const offset = allPoints.length;
         allPoints.push(...legPoints);
         (leg.maneuvers || []).forEach((maneuver: any) => {
           if (maneuver.instruction) {
