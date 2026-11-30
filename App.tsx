@@ -190,7 +190,7 @@ export default function App() {
 
   async function loadSettings() {
     try {
-      const [savedTruck, savedPlaces] = await Promise.all([
+      const [savedTruck, savedPlaces, savedVoice] = await Promise.all([
         AsyncStorage.getItem('truck_settings'),
         AsyncStorage.getItem('saved_destinations'),
         AsyncStorage.getItem('voice_announcements'),
@@ -198,7 +198,7 @@ export default function App() {
       await AsyncStorage.removeItem('here_api_key');
       if (savedTruck) setTruck({...truck, ...JSON.parse(savedTruck)});
       if (savedPlaces) setSavedDestinations(JSON.parse(savedPlaces));
-      if (arguments.length >= 0) setVoiceEnabled(arguments[0] !== 'false');
+      if (savedVoice !== null) setVoiceEnabled(savedVoice !== 'false');
     } catch (error) {
       console.log('Eroare la încărcarea setărilor:', error);
     }
