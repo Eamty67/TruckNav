@@ -391,7 +391,13 @@ const [showDrivingTimes, setShowDrivingTimes] = useState(false);
     if (!Array.isArray(results) || results.length === 0) {
       throw new Error('Destinația nu a fost găsită în România. Încearcă localitatea și strada.');
     }
-    return {latitude: Number(results[0].lat), longitude: Number(results[0].lon)};
+    const latitude = Number(results[0]?.lat);
+    const longitude = Number(results[0]?.lon);
+    if (!Number.isFinite(latitude) || !Number.isFinite(longitude) ||
+        latitude < 43 || latitude > 49 || longitude < 19 || longitude > 31) {
+      throw new Error('Adresa găsită nu are coordonate GPS valide în România. Scrie localitatea și strada mai exact.');
+    }
+    return {latitude, longitude};
   }
 
   async function loadSpeedCameras(points: Coordinates[]) {
@@ -527,12 +533,25 @@ const [showDrivingTimes, setShowDrivingTimes] = useState(false);
     setLoading(true);
     try {
       const target = targetOverride || await geocodeDestination(destination.trim());
+      const originLat = Number(position.latitude);
+      const originLon = Number(position.longitude);
+      const targetLat = Number(target.latitude);
+      const targetLon = Number(target.longitude);
+      const validRomanianCoordinate = (lat: number, lon: number) =>
+        Number.isFinite(lat) && Number.isFinite(lon) &&
+        lat >= 43 && lat <= 49 && lon >= 19 && lon <= 31;
+      if (!validRomanianCoordinate(originLat, originLon)) {
+        throw new Error('Poziția GPS a camionului este invalidă. Apasă GPS și așteaptă localizarea corectă.');
+      }
+      if (!validRomanianCoordinate(targetLat, targetLon)) {
+        throw new Error('Destinația nu a fost transformată în coordonate valide. Introdu localitatea și strada.');
+      }
       const axleCount = Math.round(numberOrThrow(truck.axles, 'număr axe'));
 
       const requestBody = {
         locations: [
-          {lat: position.latitude, lon: position.longitude},
-          {lat: target.latitude, lon: target.longitude},
+          {lat: originLat, lon: originLon, type: 'break'},
+          {lat: targetLat, lon: targetLon, type: 'break'},
         ],
         costing: 'truck',
         alternates: 2,
@@ -565,6 +584,9 @@ const [showDrivingTimes, setShowDrivingTimes] = useState(false);
       const data = await response.json();
       if (!response.ok || data?.error || data?.trip?.status !== 0) {
         const detail = data?.error || data?.status_message || data?.trip?.status_message;
+        if (Number(data?.error_code) === 130 || String(detail || '').toLowerCase().includes('failed to parse location')) {
+          throw new Error('Valhalla a respins coordonatele GPS. Apasă GPS pentru actualizarea poziției camionului, apoi încearcă din nou. Dacă destinația este „Teiul Doamnei”, introdu „Șoseaua Colentina, Teiul Doamnei, București”.');
+        }
         throw new Error(detail || `Serviciul gratuit Valhalla a răspuns cu HTTP ${response.status}.`);
       }
 
