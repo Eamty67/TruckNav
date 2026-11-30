@@ -20,6 +20,7 @@ type TruckSettings = {
 type SavedDestination = {id: string; name: string};
 type SpeedCamera = {id: string; latitude: number; longitude: number; maxspeed?: string};
 type RoadWarning = {id: string; latitude: number; longitude: number; kind: 'signal' | 'sign'; title: string; announcement: string};
+type RoadSpeedLimit = {id: string; coordinates: Coordinates[]; limitKmh: number; roadName: string; roadType: string; source: string};
 type RouteOption = {id: string; label: string; coords: Coordinates[]; summary: string; instructions: string[]; steps: RouteStep[]};
 type RouteStep = {instruction: string; coordinate: Coordinates};
 
@@ -197,6 +198,17 @@ function navigationArrow(instruction: string): string {
   return '⬆';
 }
 
+function parseSpeedLimitKmh(value: any): number | null {
+  const raw = String(value ?? '').trim().toLowerCase();
+  if (!raw || /^(none|signals|variable|national|urban|rural|walk|implicit)$/.test(raw)) return null;
+  const first = raw.split(/[;|]/)[0].trim();
+  const match = first.match(/(\\d+(?:[.,]\\d+)?)/);
+  if (!match) return null;
+  const number = Number(match[1].replace(',', '.'));
+  if (!Number.isFinite(number) || number < 10 || number > 160) return null;
+  return /mph/.test(first) ? Math.round(number * 1.60934) : Math.round(number);
+}
+
 function numberOrThrow(value: string, label: string): number {
   const parsed = Number(String(value).replace(',', '.'));
   if (!Number.isFinite(parsed) || parsed <= 0) {
@@ -245,6 +257,10 @@ const [showDrivingTimes, setShowDrivingTimes] = useState(false);
   const announcedWarningsRef = useRef<Set<string>>(new Set());
   const passedWarningsRef = useRef<Set<string>>(new Set());
   const lastWarningDistancesRef = useRef<Map<string, number>>(new Map());
+  const [roadSpeedLimits, setRoadSpeedLimits] = useState<RoadSpeedLimit[]>([]);
+  const activeSpeedLimitRef = useRef<string>('');
+  const lastSpeedAlertBucketRef = useRef<number>(0);
+  const [activeSpeedLimit, setActiveSpeedLimit] = useState<RoadSpeedLimit | null>(null);
   const [routeSpeedLimits, setRouteSpeedLimits] = useState<string[]>([]);
   const [savedDestinations, setSavedDestinations] = useState<SavedDestination[]>([]);
   const [truck, setTruck] = useState<TruckSettings>({
@@ -344,6 +360,7 @@ const [showDrivingTimes, setShowDrivingTimes] = useState(false);
       }
       const stages = [
         {key: '150', limit: 150, prefix: 'În aproximativ 150 de metri. '},
+        {key: '100', limit: 100, prefix: 'În aproximativ 100 de metri. '},
         {key: '50', limit: 50, prefix: 'În aproximativ 50 de metri. '},
         {key: '10', limit: 10, prefix: 'Atenție, în aproximativ 10 metri. '},
       ];
@@ -361,6 +378,36 @@ const [showDrivingTimes, setShowDrivingTimes] = useState(false);
       break;
     }
   }, [isDriving, position, roadWarnings, routeCoords]);
+
+  useEffect(() => {
+    if (!isDriving || !position || roadSpeedLimits.length === 0) return;
+    let nearest: {record: RoadSpeedLimit; distance: number} | null = null;
+    for (const record of roadSpeedLimits) {
+      const distance = distanceToRouteMeters(position, record.coordinates);
+      if (distance <= 45 && (!nearest || distance < nearest.distance)) nearest = {record, distance};
+    }
+    if (!nearest) return;
+    const record = nearest.record;
+    const roadKey = record.id + ':' + record.limitKmh;
+    if (activeSpeedLimitRef.current !== roadKey) {
+      activeSpeedLimitRef.current = roadKey;
+      lastSpeedAlertBucketRef.current = 0;
+      setActiveSpeedLimit(record);
+      speakNavigation('Ai intrat pe ' + record.roadName + '. Limita de viteză pentru camion este ' + record.limitKmh + ' kilometri pe oră.');
+    }
+    const speed = Number(gpsSpeedKmh ?? 0);
+    const excess = speed - record.limitKmh;
+    if (excess < 5) {
+      lastSpeedAlertBucketRef.current = 0;
+      return;
+    }
+    const bucket = excess > 50 ? 55 : Math.floor(excess / 5) * 5;
+    if (bucket !== lastSpeedAlertBucketRef.current) {
+      lastSpeedAlertBucketRef.current = bucket;
+      if (bucket === 55) speakNavigation('Atenție! Depășești limita de viteză cu peste 50 de kilometri pe oră. Limita este ' + record.limitKmh + '.');
+      else speakNavigation('Atenție! Ai depășit limita de viteză cu ' + bucket + ' kilometri pe oră. Limita este ' + record.limitKmh + '.');
+    }
+  }, [isDriving, position, roadSpeedLimits, gpsSpeedKmh]);
 
   useEffect(() => {
     if (!isDriving || !mapReady || !position) return;
@@ -522,6 +569,63 @@ const [showDrivingTimes, setShowDrivingTimes] = useState(false);
     } catch (error) {
       console.log('Camere radar OSM indisponibile:', error);
       setSpeedCameras([]);
+    }
+  }
+
+  async function loadRoadSpeedLimits(points: Coordinates[]) {
+    setRoadSpeedLimits([]);
+    setActiveSpeedLimit(null);
+    activeSpeedLimitRef.current = '';
+    lastSpeedAlertBucketRef.current = 0;
+    if (points.length < 2) return;
+    const stride = Math.max(1, Math.floor(points.length / 45));
+    const samples = points.filter((_, index) => index % stride === 0).slice(0, 45);
+    const clauses = samples.map(point => {
+      const lat = point.latitude.toFixed(5);
+      const lon = point.longitude.toFixed(5);
+      return `way(around:55,${lat},${lon})[highway][maxspeed];
+        way(around:55,${lat},${lon})[highway][maxspeed:hgv];
+        node(around:35,${lat},${lon})[maxspeed];`;
+    }).join('');
+    const query = `[out:json][timeout:25];(${clauses});out tags geom;`;
+    try {
+      const response = await fetch(OVERPASS_URL, {
+        method: 'POST',
+        headers: {'Content-Type': 'application/x-www-form-urlencoded; charset=UTF-8'},
+        body: `data=${encodeURIComponent(query)}`,
+      });
+      if (!response.ok) throw new Error(`Overpass HTTP ${response.status}`);
+      const data = await response.json();
+      const records: RoadSpeedLimit[] = (data.elements || []).map((item: any) => {
+        const tags = item.tags || {};
+        const limitKmh = parseSpeedLimitKmh(tags['maxspeed:hgv'] ?? tags.maxspeed);
+        const geometry = Array.isArray(item.geometry)
+          ? item.geometry.map((point: any) => ({latitude: Number(point.lat), longitude: Number(point.lon)}))
+              .filter((point: Coordinates) => Number.isFinite(point.latitude) && Number.isFinite(point.longitude))
+          : [{latitude: Number(item.lat), longitude: Number(item.lon)}]
+              .filter((point: Coordinates) => Number.isFinite(point.latitude) && Number.isFinite(point.longitude));
+        if (limitKmh === null || geometry.length === 0) return null;
+        const onRoute = geometry.some((point: Coordinates) => distanceToRouteMeters(point, points) <= 65);
+        if (!onRoute) return null;
+        const roadName = String(tags.name || tags.ref || (tags.highway ? 'drumul de tip ' + tags.highway : 'drumul curent'));
+        return {
+          id: String(item.type || 'way') + '-' + String(item.id),
+          coordinates: geometry,
+          limitKmh,
+          roadName,
+          roadType: String(tags.highway || 'unknown'),
+          source: tags['maxspeed:hgv'] ? 'maxspeed:hgv' : 'maxspeed',
+        };
+      }).filter((item: RoadSpeedLimit | null): item is RoadSpeedLimit => item !== null);
+      const unique = Array.from(new Map(records.map(item => [item.id, item])).values());
+      setRoadSpeedLimits(unique);
+      setRouteSpeedLimits(unique.length
+        ? [unique.length + ' segmente cu limite de viteză identificate din OpenStreetMap']
+        : ['Limitele de viteză nu sunt disponibile în datele hărții pentru acest traseu']);
+    } catch (error) {
+      console.log('Limite de viteză OSM indisponibile:', error);
+      setRoadSpeedLimits([]);
+      setRouteSpeedLimits(['Limitele de viteză nu au putut fi descărcate']);
     }
   }
 
@@ -699,11 +803,12 @@ const [showDrivingTimes, setShowDrivingTimes] = useState(false);
     passedWarningsRef.current.clear();
     lastWarningDistancesRef.current.clear();
       offRouteCountRef.current = 0;
-      setRouteSpeedLimits(['Valhalla / OpenStreetMap · datele de viteză pot fi incomplete']);
+      setRouteSpeedLimits(['Se încarcă limitele de viteză pentru traseu…']);
       if (targetOverride && isDriving) speakNavigation('Traseul a fost recalculat. Continuăm navigarea.');
       setNavigation(true);
       loadSpeedCameras(chosen.coords);
       loadRoadWarnings(chosen.coords);
+      void loadRoadSpeedLimits(chosen.coords);
       requestAnimationFrame(() => sendMapCommand('fit', chosen.coords));
     } catch (error: any) {
       Alert.alert('Traseu indisponibil', error?.message || 'A apărut o eroare la calcularea traseului.');
@@ -728,6 +833,7 @@ const [showDrivingTimes, setShowDrivingTimes] = useState(false);
     lastWarningDistancesRef.current.clear();
     loadSpeedCameras(option.coords);
     loadRoadWarnings(option.coords);
+    void loadRoadSpeedLimits(option.coords);
     requestAnimationFrame(() => sendMapCommand('fit', option.coords));
     if (isDriving) speakNavigation('A fost selectat ' + option.label + '.');
   }
@@ -803,6 +909,10 @@ const [showDrivingTimes, setShowDrivingTimes] = useState(false);
     passedWarningsRef.current.clear();
     lastWarningDistancesRef.current.clear();
     setRouteSpeedLimits([]);
+    setRoadSpeedLimits([]);
+    setActiveSpeedLimit(null);
+    activeSpeedLimitRef.current = '';
+    lastSpeedAlertBucketRef.current = 0;
   }
 
   function centerGPS() {
@@ -929,6 +1039,7 @@ const [showDrivingTimes, setShowDrivingTimes] = useState(false);
               <Text style={styles.navigationArrow}>{navigationArrow(routeSteps[activeStepIndex]?.instruction || routeInstructions[0] || '')}</Text>
               <Text style={styles.navigationInstruction} numberOfLines={2}>{routeSteps[activeStepIndex]?.instruction || routeInstructions[0] || 'Urmează traseul albastru'}</Text>
             </View>
+            {activeSpeedLimit && <Text style={{color:'#ffe08a',fontSize:13,fontWeight:'bold',marginTop:4}}>LIMITĂ {activeSpeedLimit.limitKmh} km/h · VITEZĂ {Math.round(gpsSpeedKmh || 0)} km/h</Text>}
             <View style={styles.navigationBottomRow}>
               <Text style={styles.navigationMeta}>{routeSummary} · GPS</Text>
               <TouchableOpacity style={[styles.soundToggleCompact, voiceEnabled ? styles.soundOn : styles.soundOff]} onPress={toggleVoice}>
