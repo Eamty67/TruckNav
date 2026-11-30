@@ -811,7 +811,7 @@ const [showDrivingTimes, setShowDrivingTimes] = useState(false);
             <TouchableOpacity style={[styles.soundToggle, voiceEnabled ? styles.soundOn : styles.soundOff]} onPress={toggleVoice}>
               <Text style={styles.buttonText}>{voiceEnabled ? '🔊 SUNET PORNIT' : '🔇 SUNET OPRIT'}</Text>
             </TouchableOpacity>
-            {routeOptions.length > 1 && <ScrollView horizontal showsHorizontalScrollIndicator={false} style={{marginTop:7}}>{routeOptions.map((option,index)=><TouchableOpacity key={option.id} onPress={()=>selectRoute(index)} style={{backgroundColor:selectedRouteIndex===index?'#16864A':'#34495e',padding:8,borderRadius:7,marginRight:6}}><Text style={styles.buttonText}>{option.label}</Text><Text style={{color:'#fff',fontSize:10}}>{option.summary}</Text></TouchableOpacity>)}</ScrollView>}
+            {routeOptions.length > 0 && <ScrollView horizontal showsHorizontalScrollIndicator={false} style={{marginTop:7}}>{routeOptions.map((option,index)=><TouchableOpacity key={option.id} onPress={()=>selectRoute(index)} style={{backgroundColor:selectedRouteIndex===index?'#16864A':'#34495e',padding:8,borderRadius:7,marginRight:6}}><Text style={styles.buttonText}>{option.label}</Text><Text style={{color:'#fff',fontSize:10}}>{option.summary}</Text></TouchableOpacity>)}</ScrollView>}
             <TouchableOpacity style={styles.previewButton} onPress={exitFullScreen}>
               <Text style={styles.buttonText}>IEȘIRE DIN ECRAN COMPLET</Text>
             </TouchableOpacity>
@@ -828,7 +828,7 @@ const [showDrivingTimes, setShowDrivingTimes] = useState(false);
               {'\n'}GREUTATE: {truck.weight} t | AXE: {truck.axles}
             </Text>
             {navigation && <Text style={styles.routeSummary}>{routeSummary}</Text>}
-            {routeOptions.length > 1 && <ScrollView horizontal showsHorizontalScrollIndicator={false} style={{marginVertical:5}}>{routeOptions.map((option,index)=><TouchableOpacity key={option.id} onPress={()=>selectRoute(index)} style={{backgroundColor:selectedRouteIndex===index?'#16864A':'#34495e',padding:9,borderRadius:8,marginRight:7}}><Text style={styles.buttonText}>{option.label}</Text><Text style={{color:'#fff',fontSize:11,textAlign:'center'}}>{option.summary}</Text></TouchableOpacity>)}</ScrollView>}
+            {routeOptions.length > 0 && <ScrollView horizontal showsHorizontalScrollIndicator={false} style={{marginVertical:5}}>{routeOptions.map((option,index)=><TouchableOpacity key={option.id} onPress={()=>selectRoute(index)} style={{backgroundColor:selectedRouteIndex===index?'#16864A':'#34495e',padding:9,borderRadius:8,marginRight:7}}><Text style={styles.buttonText}>{option.label}</Text><Text style={{color:'#fff',fontSize:11,textAlign:'center'}}>{option.summary}</Text></TouchableOpacity>)}</ScrollView>}
             {navigation && routeSpeedLimits.length > 0 && (
               <Text style={styles.speedInfo}>{routeSpeedLimits[0]}</Text>
             )}
