@@ -17,6 +17,7 @@ class MainApplication : Application(), ReactApplication {
         PackageList(this).packages.apply {
           add(DrivingTrackingPackage())
           add(GeolocationPackage())
+          add(TrafficVoicePackage())
         },
     )
   }
