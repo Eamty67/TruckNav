@@ -392,7 +392,14 @@ const [showDrivingTimes, setShowDrivingTimes] = useState(false);
       const distance = distanceToRouteMeters(position, record.coordinates);
       if (distance <= 45 && (!nearest || distance < nearest.distance)) nearest = {record, distance};
     }
-    if (!nearest) return;
+    if (!nearest) {
+      if (activeSpeedLimitRef.current) {
+        activeSpeedLimitRef.current = '';
+        lastSpeedAlertBucketRef.current = 0;
+        setActiveSpeedLimit(null);
+      }
+      return;
+    }
     const record = nearest.record;
     const roadKey = record.roadName + ':' + record.roadType + ':' + record.limitKmh;
     if (activeSpeedLimitRef.current !== roadKey) {
@@ -607,7 +614,7 @@ const [showDrivingTimes, setShowDrivingTimes] = useState(false);
       const data = await response.json();
       const records: RoadSpeedLimit[] = (data.elements || []).map((item: any) => {
         const tags = item.tags || {};
-        const limitKmh = parseSpeedLimitKmh(tags['maxspeed:hgv'] ?? tags.maxspeed);
+        const limitKmh = parseSpeedLimitKmh(tags['maxspeed:hgv']) ?? parseSpeedLimitKmh(tags.maxspeed);
         const geometry = Array.isArray(item.geometry)
           ? item.geometry.map((point: any) => ({latitude: Number(point.lat), longitude: Number(point.lon)}))
               .filter((point: Coordinates) => Number.isFinite(point.latitude) && Number.isFinite(point.longitude))
