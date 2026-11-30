@@ -20,6 +20,7 @@ type TruckSettings = {
 type SavedDestination = {id: string; name: string};
 type SpeedCamera = {id: string; latitude: number; longitude: number; maxspeed?: string};
 type RoadFeature = {id: string; latitude: number; longitude: number; kind: string; label: string; icon: string};
+type RouteOption = {id: string; name: string; coords: Coordinates[]; summary: string; instructions: string[]};
 
 const INITIAL_REGION = {
   latitude: 44.4268,
@@ -55,9 +56,12 @@ window.updateTruckMap=function(data){
  (data.cameras||[]).forEach(function(c){
   L.marker([c.latitude,c.longitude],{icon:L.divIcon({className:'camera-icon',html:'📷',iconSize:[28,28],iconAnchor:[14,14]})}).addTo(layers).bindPopup('Cameră radar fixă OSM'+(c.maxspeed?' · Limită: '+c.maxspeed:''));
  });
+ (data.alternatives||[]).forEach(function(route,index){
+  if(!route||route.length<2)return;
+  L.polyline(route.map(function(p){return [p.latitude,p.longitude]}),{color:index===data.selectedIndex?'#0666ff':'#8b9299',weight:index===data.selectedIndex?6:4,opacity:index===data.selectedIndex?1:.75,dashArray:index===data.selectedIndex?null:'8 9'}).addTo(layers);
+ });
  if(data.route&&data.route.length>1){
-  var line=L.polyline(data.route.map(function(p){return [p.latitude,p.longitude]}),{color:'#fff',weight:10,opacity:.95}).addTo(layers);
-  L.polyline(data.route.map(function(p){return [p.latitude,p.longitude]}),{color:'#0666ff',weight:6,opacity:1}).addTo(layers);
+  var line=L.polyline(data.route.map(function(p){return [p.latitude,p.longitude]}),{color:'#fff',weight:10,opacity:.01}).addTo(layers);
   var end=data.route[data.route.length-1];
   L.marker([end.latitude,end.longitude],{icon:L.divIcon({className:'dest-icon',html:'📍',iconSize:[34,34],iconAnchor:[17,30]})}).addTo(layers).bindPopup('Destinație');
   map.fitBounds(line.getBounds(),{padding:[35,35],maxZoom:15});
@@ -139,6 +143,9 @@ export default function App() {
   const [mapReady, setMapReady] = useState(false);
   const [destination, setDestination] = useState('');
   const [routeCoords, setRouteCoords] = useState<Coordinates[]>([]);
+  const [routeOptions, setRouteOptions] = useState<RouteOption[]>([]);
+  const [selectedRouteIndex, setSelectedRouteIndex] = useState(0);
+  const [previewTarget, setPreviewTarget] = useState<Coordinates | null>(null);
   const [loading, setLoading] = useState(false);
   const [navigation, setNavigation] = useState(false);
   const [showSettings, setShowSettings] = useState(false);
@@ -170,12 +177,14 @@ export default function App() {
     const payload = {
       position,
       route: routeCoords,
+      alternatives: routeOptions.map(option => option.coords),
+      selectedIndex: selectedRouteIndex,
       cameras: speedCameras,
       roadFeatures,
     };
     const script = 'window.updateTruckMap(' + JSON.stringify(payload).replace(/</g, '\\u003c') + '); true;';
     mapRef.current?.injectJavaScript(script);
-  }, [mapReady, position, routeCoords, speedCameras, roadFeatures]);
+  }, [mapReady, position, routeCoords, routeOptions, selectedRouteIndex, speedCameras, roadFeatures]);
 
   async function loadSettings() {
     try {
