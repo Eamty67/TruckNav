@@ -30,6 +30,9 @@ const INITIAL_REGION = {
 const VALHALLA_ROUTING_URL = 'https://valhalla1.openstreetmap.de/route';
 const NOMINATIM_URL = 'https://nominatim.openstreetmap.org/search';
 const OVERPASS_URL = 'https://overpass-api.de/api/interpreter';
+const OFF_ROUTE_THRESHOLD_METERS = 100;
+const OFF_ROUTE_CONFIRMATIONS = 2;
+const REROUTE_COOLDOWN_MS = 15000;
 
 const MAP_HTML = `<!DOCTYPE html>
 <html><head><meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
@@ -86,6 +89,32 @@ function decodePolyline6(encoded: string): Coordinates[] {
   return points;
 }
 
+function distanceToRouteMeters(point: Coordinates, route: Coordinates[]): number {
+  if (route.length < 2) return Number.POSITIVE_INFINITY;
+  const latRad = point.latitude * Math.PI / 180;
+  const metersPerLat = 111320;
+  const metersPerLon = 111320 * Math.max(0.01, Math.cos(latRad));
+  let minimum = Number.POSITIVE_INFINITY;
+
+  for (let i = 0; i < route.length - 1; i++) {
+    const a = route[i];
+    const b = route[i + 1];
+    const ax = (a.longitude - point.longitude) * metersPerLon;
+    const ay = (a.latitude - point.latitude) * metersPerLat;
+    const bx = (b.longitude - point.longitude) * metersPerLon;
+    const by = (b.latitude - point.latitude) * metersPerLat;
+    const dx = bx - ax;
+    const dy = by - ay;
+    const lengthSquared = dx * dx + dy * dy;
+    const t = lengthSquared === 0
+      ? 0
+      : Math.max(0, Math.min(1, -(ax * dx + ay * dy) / lengthSquared));
+    const distance = Math.sqrt((ax + t * dx) ** 2 + (ay + t * dy) ** 2);
+    if (distance < minimum) minimum = distance;
+  }
+  return minimum;
+}
+
 function numberOrThrow(value: string, label: string): number {
   const parsed = Number(String(value).replace(',', '.'));
   if (!Number.isFinite(parsed) || parsed <= 0) {
@@ -97,6 +126,12 @@ function numberOrThrow(value: string, label: string): number {
 export default function App() {
   const mapRef = useRef<WebView>(null);
   const watchRef = useRef<number | null>(null);
+  const routeCoordsRef = useRef<Coordinates[]>([]);
+  const destinationCoordsRef = useRef<Coordinates | null>(null);
+  const navigationRef = useRef(false);
+  const reroutingRef = useRef(false);
+  const offRouteCountRef = useRef(0);
+  const lastRerouteAtRef = useRef(0);
 
   const [position, setPosition] = useState<Coordinates | null>(null);
   const [gpsSpeedKmh, setGpsSpeedKmh] = useState<number | null>(null);
@@ -166,6 +201,31 @@ export default function App() {
     }
   }
 
+  function checkForOffRoute(coords: Coordinates, accuracy?: number | null) {
+    if (!navigationRef.current || reroutingRef.current || routeCoordsRef.current.length < 2) return;
+    if (accuracy != null && accuracy > 50) return;
+
+    const distance = distanceToRouteMeters(coords, routeCoordsRef.current);
+    if (distance <= OFF_ROUTE_THRESHOLD_METERS) {
+      offRouteCountRef.current = 0;
+      return;
+    }
+
+    offRouteCountRef.current += 1;
+    const now = Date.now();
+    if (
+      offRouteCountRef.current < OFF_ROUTE_CONFIRMATIONS ||
+      now - lastRerouteAtRef.current < REROUTE_COOLDOWN_MS ||
+      !destinationCoordsRef.current
+    ) return;
+
+    offRouteCountRef.current = 0;
+    lastRerouteAtRef.current = now;
+    reroutingRef.current = true;
+    calculateRoute(coords, destinationCoordsRef.current, true)
+      .finally(() => { reroutingRef.current = false; });
+  }
+
   async function requestGPS() {
     if (Platform.OS === 'android') {
       const permission = await PermissionsAndroid.request(
@@ -190,6 +250,7 @@ export default function App() {
           longitude: location.coords.longitude,
         };
         setPosition(coords);
+        checkForOffRoute(coords, location.coords.accuracy);
         setGpsSpeedKmh(location.coords.speed != null && location.coords.speed >= 0 ? location.coords.speed * 3.6 : 0);
         setGpsTimestamp(Date.now());
       },
@@ -202,10 +263,12 @@ export default function App() {
 
     watchRef.current = Geolocation.watchPosition(
       location => {
-        setPosition({
+        const coords = {
           latitude: location.coords.latitude,
           longitude: location.coords.longitude,
-        });
+        };
+        setPosition(coords);
+        checkForOffRoute(coords, location.coords.accuracy);
         setGpsSpeedKmh(location.coords.speed != null && location.coords.speed >= 0 ? location.coords.speed * 3.6 : 0);
         setGpsTimestamp(Date.now());
       },
@@ -292,24 +355,25 @@ export default function App() {
     }
   }
 
-  async function calculateRoute() {
-    Keyboard.dismiss();
-    if (!position) {
-      Alert.alert('GPS', 'Aștept poziția GPS. Verifică localizarea telefonului.');
+  async function calculateRoute(startPosition?: Coordinates, fixedTarget?: Coordinates, automatic = false) {
+    if (!automatic) Keyboard.dismiss();
+    const routeStart = startPosition || position;
+    if (!routeStart) {
+      if (!automatic) Alert.alert('GPS', 'Aștept poziția GPS. Verifică localizarea telefonului.');
       return;
     }
-    if (!destination.trim()) {
-      Alert.alert('Destinație', 'Introdu destinația din România.');
+    if (!fixedTarget && !destination.trim()) {
+      if (!automatic) Alert.alert('Destinație', 'Introdu destinația din România.');
       return;
     }
-    setLoading(true);
+    if (!automatic) setLoading(true);
     try {
-      const target = await geocodeDestination(destination.trim());
+      const target = fixedTarget || await geocodeDestination(destination.trim());
       const axleCount = Math.round(numberOrThrow(truck.axles, 'număr axe'));
 
       const requestBody = {
         locations: [
-          {lat: position.latitude, lon: position.longitude},
+          {lat: routeStart.latitude, lon: routeStart.longitude},
           {lat: target.latitude, lon: target.longitude},
         ],
         costing: 'truck',
@@ -372,6 +436,10 @@ export default function App() {
       if (validPoints.length < 2) {
         throw new Error('Traseul primit nu conține coordonate valide pentru hartă.');
       }
+      routeCoordsRef.current = validPoints;
+      destinationCoordsRef.current = target;
+      navigationRef.current = true;
+      offRouteCountRef.current = 0;
       setRouteCoords(validPoints);
       setRouteSummary(`${totalLength.toFixed(1)} km · ${Math.round(totalDuration / 60)} min`);
       setRouteInstructions(instructions);
@@ -379,9 +447,13 @@ export default function App() {
       setNavigation(true);
       loadSpeedCameras(validPoints);
     } catch (error: any) {
-      Alert.alert('Traseu indisponibil', error?.message || 'A apărut o eroare la calcularea traseului.');
+      if (!automatic) {
+        Alert.alert('Traseu indisponibil', error?.message || 'A apărut o eroare la calcularea traseului.');
+      } else {
+        console.log('Recalculare automată eșuată:', error?.message || error);
+      }
     } finally {
-      setLoading(false);
+      if (!automatic) setLoading(false);
     }
   }
 
@@ -411,6 +483,11 @@ export default function App() {
   }
 
   function stopNavigation() {
+    navigationRef.current = false;
+    routeCoordsRef.current = [];
+    destinationCoordsRef.current = null;
+    offRouteCountRef.current = 0;
+    reroutingRef.current = false;
     setNavigation(false);
     setRouteCoords([]);
     setRouteSummary('');
