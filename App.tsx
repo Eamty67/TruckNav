@@ -68,7 +68,7 @@ const MAP_HTML = `<!DOCTYPE html>
       const a=d.routeCoords[Math.min(nearest+1,d.routeCoords.length-1)];if(a&&nearest<d.routeCoords.length-1){const lat1=d.position.latitude*Math.PI/180,lat2=a.latitude*Math.PI/180,dlon=(a.longitude-d.position.longitude)*Math.PI/180;heading=(Math.atan2(Math.sin(dlon)*Math.cos(lat2),Math.cos(lat1)*Math.sin(lat2)-Math.sin(lat1)*Math.cos(lat2)*Math.cos(dlon))*180/Math.PI+360)%360;}
     }
     const el=truckMarker.getElement();if(el){const inner=el.querySelector('#truck-icon');if(inner&&Number.isFinite(heading))inner.style.transform='rotate('+heading+'deg)';}
-    if(d.isDriving)map.setView(p,17,{animate:true});
+    if(d.isDriving){if(map.getZoom()!==17)map.setZoom(17,{animate:false});map.panTo(p,{animate:true,duration:0.35});}
    }else if(truckMarker){map.removeLayer(truckMarker);truckMarker=null;}
   }
  };
@@ -166,7 +166,7 @@ export default function App() {
 
   useEffect(() => {
     if (mapReady) sendMapCommand('update', {position, routeCoords, speedCameras, roadWarnings, isDriving, gpsHeading, gpsSpeedKmh});
-  }, [mapReady, position, routeCoords, speedCameras, roadWarnings, isDriving, gpsHeading]);
+  }, [mapReady, position, routeCoords, speedCameras, roadWarnings, isDriving, gpsHeading, gpsSpeedKmh, gpsTimestamp]);
 
   useEffect(() => {
     if (mapReady && position && routeCoords.length < 2) {
@@ -245,6 +245,10 @@ export default function App() {
   }
 
   async function requestGPS() {
+    if (watchRef.current !== null) {
+      Geolocation.clearWatch(watchRef.current);
+      watchRef.current = null;
+    }
     if (Platform.OS === 'android') {
       const permission = await PermissionsAndroid.request(
         PermissionsAndroid.PERMISSIONS.ACCESS_FINE_LOCATION,
@@ -291,7 +295,7 @@ export default function App() {
         if (location.coords.heading != null && location.coords.heading >= 0) setGpsHeading(location.coords.heading);
       },
       error => console.log('GPS watch:', error),
-      {enableHighAccuracy: true, distanceFilter: 5, interval: 2000, fastestInterval: 1000, maximumAge: 0},
+      {enableHighAccuracy: true, distanceFilter: 0, interval: 1000, fastestInterval: 500, maximumAge: 1000, timeout: 20000, forceRequestLocation: true, showLocationDialog: true},
     );
   }
 
