@@ -202,7 +202,7 @@ function parseSpeedLimitKmh(value: any): number | null {
   const raw = String(value ?? '').trim().toLowerCase();
   if (!raw || /^(none|signals|variable|national|urban|rural|walk|implicit)$/.test(raw)) return null;
   const first = raw.split(/[;|]/)[0].trim();
-  const match = first.match(/(\\d+(?:[.,]\\d+)?)/);
+  const match = first.match(/(\d+(?:[.,]\d+)?)/);
   if (!match) return null;
   const number = Number(match[1].replace(',', '.'));
   if (!Number.isFinite(number) || number < 10 || number > 160) return null;
@@ -365,7 +365,7 @@ const [showDrivingTimes, setShowDrivingTimes] = useState(false);
         {key: '10', limit: 10, prefix: 'Atenție, în aproximativ 10 metri. '},
       ];
       const nextStage = previousDistance === undefined
-        ? (distance <= 10 ? stages[2] : distance <= 50 ? stages[1] : distance <= 150 ? stages[0] : undefined)
+        ? (distance <= 10 ? stages[3] : distance <= 50 ? stages[2] : distance <= 100 ? stages[1] : distance <= 150 ? stages[0] : undefined)
         : stages.find(stage => previousDistance > stage.limit && distance <= stage.limit);
       lastWarningDistancesRef.current.set(id, distance);
       if (!nextStage || announcedWarningsRef.current.has(id + ':' + nextStage.key)) continue;
@@ -388,12 +388,13 @@ const [showDrivingTimes, setShowDrivingTimes] = useState(false);
     }
     if (!nearest) return;
     const record = nearest.record;
-    const roadKey = record.id + ':' + record.limitKmh;
+    const roadKey = record.roadName + ':' + record.roadType + ':' + record.limitKmh;
     if (activeSpeedLimitRef.current !== roadKey) {
       activeSpeedLimitRef.current = roadKey;
       lastSpeedAlertBucketRef.current = 0;
       setActiveSpeedLimit(record);
       speakNavigation('Ai intrat pe ' + record.roadName + '. Limita de viteză pentru camion este ' + record.limitKmh + ' kilometri pe oră.');
+      return;
     }
     const speed = Number(gpsSpeedKmh ?? 0);
     const excess = speed - record.limitKmh;
@@ -402,10 +403,12 @@ const [showDrivingTimes, setShowDrivingTimes] = useState(false);
       return;
     }
     const bucket = excess > 50 ? 55 : Math.floor(excess / 5) * 5;
-    if (bucket !== lastSpeedAlertBucketRef.current) {
+    if (bucket > lastSpeedAlertBucketRef.current) {
       lastSpeedAlertBucketRef.current = bucket;
       if (bucket === 55) speakNavigation('Atenție! Depășești limita de viteză cu peste 50 de kilometri pe oră. Limita este ' + record.limitKmh + '.');
       else speakNavigation('Atenție! Ai depășit limita de viteză cu ' + bucket + ' kilometri pe oră. Limita este ' + record.limitKmh + '.');
+    } else if (bucket < lastSpeedAlertBucketRef.current) {
+      lastSpeedAlertBucketRef.current = bucket;
     }
   }, [isDriving, position, roadSpeedLimits, gpsSpeedKmh]);
 
@@ -605,12 +608,13 @@ const [showDrivingTimes, setShowDrivingTimes] = useState(false);
           : [{latitude: Number(item.lat), longitude: Number(item.lon)}]
               .filter((point: Coordinates) => Number.isFinite(point.latitude) && Number.isFinite(point.longitude));
         if (limitKmh === null || geometry.length === 0) return null;
-        const onRoute = geometry.some((point: Coordinates) => distanceToRouteMeters(point, points) <= 65);
-        if (!onRoute) return null;
         const roadName = String(tags.name || tags.ref || (tags.highway ? 'drumul de tip ' + tags.highway : 'drumul curent'));
+        const compactGeometry = geometry.length > 80
+          ? geometry.filter((_: Coordinates, index: number) => index % Math.ceil(geometry.length / 80) === 0)
+          : geometry;
         return {
           id: String(item.type || 'way') + '-' + String(item.id),
-          coordinates: geometry,
+          coordinates: compactGeometry,
           limitKmh,
           roadName,
           roadType: String(tags.highway || 'unknown'),
