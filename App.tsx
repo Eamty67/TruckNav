@@ -122,7 +122,11 @@ export default function App() {
   const mapRef = useRef<WebView | null>(null);
   const watchRef = useRef<number | null>(null);
   const announcedStepRef = useRef<number>(-1);
-  function sendMapCommand(command: 'center' | 'fit' | 'update', payload: any) {
+    const destinationCoordsRef = useRef<Coordinates | null>(null);
+  const offRouteCountRef = useRef(0);
+  const lastRouteRecalcRef = useRef(0);
+  const routeRequestRef = useRef(false);
+function sendMapCommand(command: 'center' | 'fit' | 'update', payload: any) {
     mapRef.current?.injectJavaScript(`window.TruckNavMap && window.TruckNavMap.${command}(${JSON.stringify(payload)}); true;`);
   }
 
@@ -138,7 +142,8 @@ export default function App() {
   const [isDriving, setIsDriving] = useState(false);
   const [gpsHeading, setGpsHeading] = useState(0);
   const [showSettings, setShowSettings] = useState(false);
-  const [showDrivingTimes, setShowDrivingTimes] = useState(false);
+    const [voiceEnabled, setVoiceEnabled] = useState(true);
+const [showDrivingTimes, setShowDrivingTimes] = useState(false);
   const [routeSummary, setRouteSummary] = useState('');
   const [routeInstructions, setRouteInstructions] = useState<string[]>([]);
   const [routeSteps, setRouteSteps] = useState<RouteStep[]>([]);
@@ -175,15 +180,48 @@ export default function App() {
   }, [mapReady, position, routeCoords.length]);
 
   useEffect(() => {
+    if (!isDriving || !position || routeCoords.length < 2 || !destinationCoordsRef.current) return;
+    if (routeRequestRef.current || Date.now() - lastRouteRecalcRef.current < 25000) return;
+    let nearestDistance = Infinity;
+    for (let i = 0; i < routeCoords.length; i++) {
+      const distance = distanceMeters(position, routeCoords[i]);
+      if (distance < nearestDistance) nearestDistance = distance;
+    }
+    if (nearestDistance > 100) offRouteCountRef.current += 1;
+    else offRouteCountRef.current = 0;
+    if (offRouteCountRef.current >= 2) {
+      offRouteCountRef.current = 0;
+      lastRouteRecalcRef.current = Date.now();
+      void calculateRoute(destinationCoordsRef.current);
+    }
+  }, [isDriving, position, routeCoords]);
+
+  function speakNavigation(message: string) {
+    if (!voiceEnabled) return;
+    NativeModules.DrivingTracking?.speak(message)?.catch((error: any) =>
+      console.log('Anunț vocal indisponibil:', error),
+    );
+  }
+
+  async function toggleVoice() {
+    const next = !voiceEnabled;
+    setVoiceEnabled(next);
+    try {
+      await AsyncStorage.setItem('voice_enabled', next ? 'true' : 'false');
+      if (!next) NativeModules.DrivingTracking?.stopSpeech?.();
+    } catch (error) {
+      console.log('Setarea sunetului nu a putut fi salvată:', error);
+    }
+  }
+
+  useEffect(() => {
     if (!isDriving || !position || routeSteps.length === 0) return;
     const next = routeSteps[activeStepIndex];
     if (!next) return;
     const distanceToManeuver = distanceMeters(position, next.coordinate);
     if (distanceToManeuver < 650 && announcedStepRef.current !== activeStepIndex) {
       announcedStepRef.current = activeStepIndex;
-      NativeModules.DrivingTracking?.speak(next.instruction).catch((error: any) =>
-        console.log('Anunț vocal indisponibil:', error),
-      );
+      speakNavigation(next.instruction);
     }
     if (distanceToManeuver < 45 && activeStepIndex < routeSteps.length - 1) {
       setActiveStepIndex(index => Math.min(index + 1, routeSteps.length - 1));
@@ -201,9 +239,7 @@ export default function App() {
     const message = warning.kind === 'signal'
       ? 'Atenție, urmează o intersecție cu semafor.'
       : `Atenție, ${warning.title}.`;
-    NativeModules.DrivingTracking?.speak(message).catch((error: any) =>
-      console.log('Avertizare rutieră vocală indisponibilă:', error),
-    );
+    speakNavigation(message);
   }, [isDriving, position, roadWarnings]);
 
   useEffect(() => {
@@ -222,13 +258,15 @@ export default function App() {
 
   async function loadSettings() {
     try {
-      const [savedTruck, savedPlaces] = await Promise.all([
+      const [savedTruck, savedPlaces, savedVoice] = await Promise.all([
         AsyncStorage.getItem('truck_settings'),
         AsyncStorage.getItem('saved_destinations'),
+        AsyncStorage.getItem('voice_enabled'),
       ]);
       await AsyncStorage.removeItem('here_api_key');
       if (savedTruck) setTruck({...truck, ...JSON.parse(savedTruck)});
       if (savedPlaces) setSavedDestinations(JSON.parse(savedPlaces));
+      if (savedVoice !== null) setVoiceEnabled(savedVoice === 'true');
     } catch (error) {
       console.log('Eroare la încărcarea setărilor:', error);
     }
@@ -237,6 +275,7 @@ export default function App() {
   async function saveSettings() {
     try {
       await AsyncStorage.setItem('truck_settings', JSON.stringify(truck));
+      await AsyncStorage.setItem('voice_enabled', voiceEnabled ? 'true' : 'false');
       Alert.alert('Succes', 'Setările camionului au fost salvate. Rutarea gratuită nu necesită cheie API.');
       setShowSettings(false);
     } catch (error) {
@@ -398,19 +437,21 @@ export default function App() {
     }
   }
 
-  async function calculateRoute() {
+  async function calculateRoute(targetOverride?: Coordinates | null) {
     Keyboard.dismiss();
     if (!position) {
       Alert.alert('GPS', 'Aștept poziția GPS. Verifică localizarea telefonului.');
       return;
     }
-    if (!destination.trim()) {
+    if (!targetOverride && !destination.trim()) {
       Alert.alert('Destinație', 'Introdu destinația din România.');
       return;
     }
+    if (routeRequestRef.current) return;
+    routeRequestRef.current = true;
     setLoading(true);
     try {
-      const target = await geocodeDestination(destination.trim());
+      const target = targetOverride || await geocodeDestination(destination.trim());
       const axleCount = Math.round(numberOrThrow(truck.axles, 'număr axe'));
 
       const requestBody = {
@@ -486,12 +527,17 @@ export default function App() {
       if (validPoints.length < 2) {
         throw new Error('Traseul primit nu conține coordonate valide pentru hartă.');
       }
+      destinationCoordsRef.current = target;
       setRouteCoords(validPoints);
       setRouteSummary(`${totalLength.toFixed(1)} km · ${Math.round(totalDuration / 60)} min`);
       setRouteInstructions(instructions);
       setRouteSteps(steps);
       setActiveStepIndex(0);
+      announcedStepRef.current = -1;
+      announcedWarningsRef.current.clear();
+      offRouteCountRef.current = 0;
       setRouteSpeedLimits(['Valhalla / OpenStreetMap · datele de viteză pot fi incomplete']);
+      if (targetOverride && isDriving) speakNavigation('Traseul a fost recalculat. Continuăm navigarea.');
       setNavigation(true);
       loadSpeedCameras(validPoints);
       loadRoadWarnings(validPoints);
@@ -501,6 +547,7 @@ export default function App() {
     } catch (error: any) {
       Alert.alert('Traseu indisponibil', error?.message || 'A apărut o eroare la calcularea traseului.');
     } finally {
+      routeRequestRef.current = false;
       setLoading(false);
     }
   }
@@ -516,6 +563,8 @@ export default function App() {
     }
     setActiveStepIndex(0);
     announcedStepRef.current = -1;
+    offRouteCountRef.current = 0;
+    lastRouteRecalcRef.current = 0;
     setIsDriving(true);
     setNavigation(true);
     requestAnimationFrame(() => {
@@ -610,6 +659,11 @@ export default function App() {
         <DrivingTimes onBack={() => setShowDrivingTimes(false)} gpsSpeedKmh={gpsSpeedKmh} gpsTimestamp={gpsTimestamp} />
       ) : showSettings ? (
         <ScrollView style={styles.settings} keyboardShouldPersistTaps="handled">
+          <Text style={styles.sectionTitle}>SUNET NAVIGARE</Text>
+          <TouchableOpacity style={[styles.soundToggle, voiceEnabled ? styles.soundOn : styles.soundOff]} onPress={toggleVoice}>
+            <Text style={styles.buttonText}>{voiceEnabled ? '🔊 SUNET ACTIVAT · APASĂ PENTRU OPRIRE' : '🔇 SUNET DEZACTIVAT · APASĂ PENTRU PORNIRE'}</Text>
+          </TouchableOpacity>
+          <Text style={styles.helpText}>Poți opri sau porni oricând indicațiile vocale. Alegerea se păstrează după închiderea aplicației.</Text>
           <Text style={styles.sectionTitle}>DATE CAMION · RUTARE GRATUITĂ VALHALLA</Text>
           <Text style={styles.helpText}>Fără cheie API și fără card. Traseele folosesc datele OpenStreetMap; restricțiile pot fi incomplete și trebuie verificate cu indicatoarele rutiere.</Text>
           {truckFields.map(({field, label, suffix}) => (
@@ -774,6 +828,9 @@ const styles = StyleSheet.create({
   redButton: {backgroundColor: '#B83232', padding: 12, borderRadius: 8, marginTop: 6},
   settings: {padding: 15},
   sectionTitle: {color: '#43D17D', fontWeight: 'bold', fontSize: 16, marginTop: 15, marginBottom: 10},
+  soundToggle: {padding: 14, borderRadius: 9, marginBottom: 8},
+  soundOn: {backgroundColor: '#16864A'},
+  soundOff: {backgroundColor: '#59636d'},
   helpText: {color: '#d5e0e8', fontSize: 12, lineHeight: 18, marginBottom: 10},
   label: {color: '#fff', marginBottom: 5},
   input: {backgroundColor: '#fff', color: '#111', borderRadius: 7, paddingHorizontal: 12, marginBottom: 10, height: 46},
