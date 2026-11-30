@@ -221,6 +221,10 @@ class DrivingTrackingService : Service(), LocationListener {
     if (intent?.action == "CANCEL_BREAK_TIMER") {
       cancelBreakTimer()
     }
+    if (intent?.action == "DRIVER_ALERT") {
+      val message = intent.getStringExtra("message")?.trim()
+      if (!message.isNullOrEmpty()) announceBreak(message, false)
+    }
     if (intent?.action == "SET_ACTIVITY") {
       val next = intent.getStringExtra("activity")
       if (next in listOf("driving", "break", "rest", "work", "stop")) switchActivity(next!!, System.currentTimeMillis())
