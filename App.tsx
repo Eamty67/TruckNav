@@ -4,7 +4,7 @@ import {
   Alert, ScrollView, Keyboard, Linking, ActivityIndicator,
   PermissionsAndroid, Platform, NativeModules, StatusBar
 } from 'react-native';
-import MapView, {Marker, Polyline, UrlTile} from 'react-native-maps';
+import {WebView} from 'react-native-webview';
 import Geolocation from '@react-native-community/geolocation';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import DrivingTimes from './DrivingTimes';
@@ -31,6 +31,41 @@ const OSM_TILE_URL = 'https://tile.openstreetmap.org/{z}/{x}/{y}.png';
 const VALHALLA_ROUTING_URL = 'https://valhalla1.openstreetmap.de/route';
 const NOMINATIM_URL = 'https://nominatim.openstreetmap.org/search';
 const OVERPASS_URL = 'https://overpass-api.de/api/interpreter';
+
+const MAP_HTML = `<!DOCTYPE html>
+<html><head><meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
+<link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css">
+<style>html,body,#map{height:100%;width:100%;margin:0;padding:0;background:#e8edf0}.leaflet-control-attribution{font-size:10px}.truck-icon{font-size:30px;line-height:34px;text-shadow:0 1px 3px #fff;transform-origin:center}.camera-dot{width:13px;height:13px;border-radius:50%;background:#e11d48;border:2px solid white;box-shadow:0 1px 5px #333}</style>
+</head><body><div id="map"></div><script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script><script>
+(function(){
+ const map=L.map('map',{zoomControl:false}).setView([44.4268,26.1025],7);
+ L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png',{maxZoom:19,attribution:'© OpenStreetMap contributors'}).addTo(map);
+ let routeLayer=null,routeOutline=null,truckMarker=null,destinationMarker=null,cameraLayer=L.layerGroup().addTo(map);
+ const truckIcon=L.divIcon({className:'',html:'<div id="truck-icon" class="truck-icon">🚛</div>',iconSize:[38,38],iconAnchor:[19,19]});
+ const cameraIcon=L.divIcon({className:'',html:'<div class="camera-dot"></div>',iconSize:[17,17],iconAnchor:[8,8]});
+ const coords=points=>(points||[]).map(p=>[p.latitude,p.longitude]);
+ window.TruckNavMap={
+  center:function(p){if(p&&Number.isFinite(p.latitude)&&Number.isFinite(p.longitude))map.setView([p.latitude,p.longitude],17,{animate:true});},
+  fit:function(points){const a=coords(points);if(a.length>1)map.fitBounds(a,{padding:[35,35],maxZoom:15});},
+  update:function(d){
+   if(d.routeCoords&&d.routeCoords.length>1){
+    const a=coords(d.routeCoords);if(routeOutline)map.removeLayer(routeOutline);if(routeLayer)map.removeLayer(routeLayer);
+    routeOutline=L.polyline(a,{color:'#fff',weight:11,lineCap:'round',lineJoin:'round'}).addTo(map);
+    routeLayer=L.polyline(a,{color:'#0066ff',weight:7,lineCap:'round',lineJoin:'round'}).addTo(map);
+    const end=d.routeCoords[d.routeCoords.length-1];if(destinationMarker)map.removeLayer(destinationMarker);
+    destinationMarker=L.marker([end.latitude,end.longitude]).addTo(map).bindPopup('Destinație');
+   }else{if(routeOutline){map.removeLayer(routeOutline);routeOutline=null;}if(routeLayer){map.removeLayer(routeLayer);routeLayer=null;}if(destinationMarker){map.removeLayer(destinationMarker);destinationMarker=null;}}
+   cameraLayer.clearLayers();(d.speedCameras||[]).forEach(c=>L.marker([c.latitude,c.longitude],{icon:cameraIcon}).addTo(cameraLayer).bindPopup('Cameră radar fixă OSM'+(c.maxspeed?' · '+c.maxspeed:'')));
+   if(d.position){const p=[d.position.latitude,d.position.longitude];if(!truckMarker)truckMarker=L.marker(p,{icon:truckIcon,zIndexOffset:1000}).addTo(map);else truckMarker.setLatLng(p);
+    const el=truckMarker.getElement();if(el){const inner=el.querySelector('#truck-icon');if(inner)inner.style.transform='rotate('+(Number(d.gpsHeading)||0)+'deg)';}
+    if(d.isDriving)map.setView(p,17,{animate:true});
+   }else if(truckMarker){map.removeLayer(truckMarker);truckMarker=null;}
+  }
+ };
+ setTimeout(()=>window.ReactNativeWebView&&window.ReactNativeWebView.postMessage('TRUCKNAV_MAP_READY'),300);
+})();
+</script></body></html>`;
+
 
 // Decode Valhalla polyline6 geometry.
 function decodePolyline6(encoded: string): Coordinates[] {
@@ -74,8 +109,12 @@ function numberOrThrow(value: string, label: string): number {
 }
 
 export default function App() {
-  const mapRef = useRef<any>(null);
+  const mapRef = useRef<WebView>(null);
   const watchRef = useRef<number | null>(null);
+  function sendMapCommand(command: 'center' | 'fit' | 'update', payload: any) {
+    mapRef.current?.injectJavaScript(`window.TruckNavMap && window.TruckNavMap.${command}(${JSON.stringify(payload)}); true;`);
+  }
+
 
   const [position, setPosition] = useState<Coordinates | null>(null);
   const [gpsSpeedKmh, setGpsSpeedKmh] = useState<number | null>(null);
@@ -113,11 +152,12 @@ export default function App() {
   }, []);
 
   useEffect(() => {
+    if (mapReady) sendMapCommand('update', {position, routeCoords, speedCameras, isDriving, gpsHeading});
+  }, [mapReady, position, routeCoords, speedCameras, isDriving, gpsHeading]);
+
+  useEffect(() => {
     if (mapReady && position && routeCoords.length < 2) {
-      mapRef.current?.animateToRegion(
-        {...position, latitudeDelta: 0.06, longitudeDelta: 0.06},
-        500,
-      );
+      sendMapCommand('center', position);
     }
   }, [mapReady, position, routeCoords.length]);
 
@@ -131,16 +171,13 @@ export default function App() {
 
   useEffect(() => {
     if (!isDriving || !mapReady || !position) return;
-    mapRef.current?.animateCamera({center: position, zoom: 17, pitch: 48, heading: gpsHeading}, {duration: 900});
+    sendMapCommand('center', position);
   }, [isDriving, mapReady, position, gpsHeading]);
 
   useEffect(() => {
     if (mapReady && routeCoords.length >= 2) {
       const timer = setTimeout(() => {
-        mapRef.current?.fitToCoordinates(routeCoords, {
-          edgePadding: {top: 90, right: 45, bottom: 230, left: 45},
-          animated: true,
-        });
+        sendMapCommand('fit', routeCoords);
       }, 350);
       return () => clearTimeout(timer);
     }
@@ -197,7 +234,7 @@ export default function App() {
         setGpsSpeedKmh(location.coords.speed != null && location.coords.speed >= 0 ? location.coords.speed * 3.6 : 0);
         setGpsTimestamp(Date.now());
         if (location.coords.heading != null && location.coords.heading >= 0) setGpsHeading(location.coords.heading);
-        mapRef.current?.animateToRegion({...coords, latitudeDelta: 0.04, longitudeDelta: 0.04});
+        sendMapCommand('center', coords);
       },
       error => {
         console.log('GPS current position:', error);
@@ -366,10 +403,7 @@ export default function App() {
       setNavigation(true);
       loadSpeedCameras(validPoints);
       requestAnimationFrame(() => {
-        mapRef.current?.fitToCoordinates(validPoints, {
-          edgePadding: {top: 80, right: 55, bottom: 240, left: 55},
-          animated: true,
-        });
+        sendMapCommand('fit', validPoints);
       });
     } catch (error: any) {
       Alert.alert('Traseu indisponibil', error?.message || 'A apărut o eroare la calcularea traseului.');
@@ -391,16 +425,14 @@ export default function App() {
     setIsDriving(true);
     setNavigation(true);
     requestAnimationFrame(() => {
-      mapRef.current?.animateCamera({center: position, zoom: 17, pitch: 48, heading: gpsHeading}, {duration: 700});
+      sendMapCommand('center', position);
     });
   }
 
   function exitFullScreen() {
     setIsDriving(false);
     requestAnimationFrame(() => {
-      if (routeCoords.length > 1) mapRef.current?.fitToCoordinates(routeCoords, {
-        edgePadding: {top: 80, right: 45, bottom: 220, left: 45}, animated: true,
-      });
+      if (routeCoords.length > 1) sendMapCommand('fit', routeCoords);
     });
   }
 
@@ -446,7 +478,7 @@ export default function App() {
       requestGPS();
       return;
     }
-    mapRef.current?.animateToRegion({...position, latitudeDelta: 0.025, longitudeDelta: 0.025});
+    sendMapCommand('center', position);
   }
 
   function updateTruck(field: keyof TruckSettings, value: string) {
@@ -532,58 +564,19 @@ export default function App() {
             </ScrollView>
           )}
 
-          <MapView
+          <WebView
             ref={mapRef}
             style={isDriving ? styles.mapFullScreen : styles.map}
-            mapType="none"
-            initialRegion={INITIAL_REGION}
-            onMapReady={() => setMapReady(true)}
-            showsUserLocation={false}
-            showsMyLocationButton={false}
-            loadingEnabled={true}
-          >
-            <UrlTile
-              urlTemplate={OSM_TILE_URL}
-              maximumZ={19}
-              tileSize={256}
-            />
-            {position && (
-              <Marker coordinate={position} title="CAMIONUL MEU · POZIȚIE GPS" description="Poziția actuală a camionului" anchor={{x: 0.5, y: 0.5}} zIndex={1000}>
-                <View style={styles.truckMarker}>
-                  <Text style={styles.truckMarkerText}>🚛</Text>
-                </View>
-              </Marker>
-            )}
-            {routeCoords.length > 1 && (
-              <>
-                <Polyline
-                  coordinates={routeCoords}
-                  strokeWidth={11}
-                  strokeColor="#FFFFFF"
-                  zIndex={10}
-                  lineCap="round"
-                  lineJoin="round"
-                />
-                <Polyline
-                  coordinates={routeCoords}
-                  strokeWidth={7}
-                  strokeColor="#0066FF"
-                  zIndex={11}
-                  lineCap="round"
-                  lineJoin="round"
-                />
-                <Marker
-                  coordinate={routeCoords[routeCoords.length - 1]}
-                  title="Destinație"
-                  pinColor="green"
-                  zIndex={12}
-                />
-              </>
-            )}
-            {speedCameras.map(camera => (
-              <Marker key={camera.id} coordinate={{latitude: camera.latitude, longitude: camera.longitude}} title="Cameră radar fixă (OpenStreetMap)" description={camera.maxspeed ? `Limită mapată: ${camera.maxspeed}` : 'Limită de viteză neprecizată'} pinColor="red" />
-            ))}
-          </MapView>
+            source={{html: MAP_HTML}}
+            originWhitelist={['*']}
+            javaScriptEnabled
+            domStorageEnabled
+            onMessage={event => {
+              if (event.nativeEvent.data === 'TRUCKNAV_MAP_READY') setMapReady(true);
+            }}
+            onError={event => console.log('Eroare hartă OpenStreetMap:', event.nativeEvent)}
+            setSupportMultipleWindows={false}
+          /></MapView>
 
           {!isDriving && <View style={styles.attribution}>
             <Text style={styles.attributionText}>© OpenStreetMap contributors</Text>
