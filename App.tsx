@@ -576,7 +576,7 @@ export default function App() {
             }}
             onError={event => console.log('Eroare hartă OpenStreetMap:', event.nativeEvent)}
             setSupportMultipleWindows={false}
-          /></MapView>
+          />
 
           {!isDriving && <View style={styles.attribution}>
             <Text style={styles.attributionText}>© OpenStreetMap contributors</Text>
