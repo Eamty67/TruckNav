@@ -158,6 +158,18 @@ function buildRouteOption(trip: any, index: number): RouteOption | null {
     steps,
   };
 }
+
+function navigationArrow(instruction: string): string {
+  const text = String(instruction || '').toLowerCase();
+  if (/sens giratoriu|giratoriu|roundabout/.test(text)) return '↻';
+  if (/întoarce|intoarce|întoarcere|intoarcere|u-turn|u turn/.test(text)) return '↶';
+  if (/stânga|stanga|left/.test(text)) return '⬅';
+  if (/dreapta|right/.test(text)) return '➡';
+  if (/ramifica|ieșirea|iesirea|exit/.test(text)) return '↗';
+  if (/înainte|inainte|continuați|continuati|continuați|continua pe|straight/.test(text)) return '⬆';
+  return '⬆';
+}
+
 function numberOrThrow(value: string, label: string): number {
   const parsed = Number(String(value).replace(',', '.'));
   if (!Number.isFinite(parsed) || parsed <= 0) {
@@ -828,7 +840,10 @@ const [showDrivingTimes, setShowDrivingTimes] = useState(false);
 
           {isDriving && <View style={styles.navigationTop}>
             <Text style={styles.navigationLabel}>NAVIGARE ACTIVĂ · CAMION</Text>
-            <Text style={styles.navigationInstruction}>{routeSteps[activeStepIndex]?.instruction || routeInstructions[0] || 'Urmează traseul albastru'}</Text>
+            <View style={styles.navigationDirection}>
+              <Text style={styles.navigationArrow}>{navigationArrow(routeSteps[activeStepIndex]?.instruction || routeInstructions[0] || '')}</Text>
+              <Text style={styles.navigationInstruction} numberOfLines={2}>{routeSteps[activeStepIndex]?.instruction || routeInstructions[0] || 'Urmează traseul albastru'}</Text>
+            </View>
             <Text style={styles.navigationMeta}>{routeSummary} · GPS activ</Text>
             <TouchableOpacity style={[styles.soundToggle, voiceEnabled ? styles.soundOn : styles.soundOff]} onPress={toggleVoice}>
               <Text style={styles.buttonText}>{voiceEnabled ? '🔊 SUNET PORNIT' : '🔇 SUNET OPRIT'}</Text>
@@ -903,7 +918,9 @@ const styles = StyleSheet.create({
   gpsButtonDriving: {top: 18},
   navigationTop: {position: 'absolute', top: 12, left: 12, right: 68, backgroundColor: 'rgba(20,43,64,0.96)', padding: 12, borderRadius: 12, elevation: 8},
   navigationLabel: {color: '#43D17D', fontWeight: 'bold', fontSize: 11, marginBottom: 5},
-  navigationInstruction: {color: '#fff', fontSize: 17, fontWeight: 'bold', lineHeight: 23},
+  navigationDirection: {flexDirection: 'row', alignItems: 'center', minHeight: 66, gap: 12},
+  navigationArrow: {color: '#fff', backgroundColor: '#1674C5', borderRadius: 12, overflow: 'hidden', width: 66, height: 66, textAlign: 'center', textAlignVertical: 'center', fontSize: 48, fontWeight: 'bold'},
+  navigationInstruction: {color: '#fff', flex: 1, fontSize: 16, fontWeight: 'bold', lineHeight: 22},
   navigationMeta: {color: '#8fd4ff', fontSize: 12, marginTop: 6},
   previewButton: {alignSelf: 'flex-start', backgroundColor: '#34495e', padding: 8, borderRadius: 7, marginTop: 9},
   stopTripButton: {position: 'absolute', bottom: 22, left: 18, right: 18, backgroundColor: '#B83232', padding: 16, borderRadius: 12, elevation: 8},
