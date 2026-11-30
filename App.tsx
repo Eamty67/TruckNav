@@ -136,6 +136,7 @@ export default function App() {
   const [gpsTimestamp, setGpsTimestamp] = useState(0);
   const [mapReady, setMapReady] = useState(false);
   const [destination, setDestination] = useState('');
+  const [destinationCoordinates, setDestinationCoordinates] = useState<Coordinates | null>(null);
   const [routeCoords, setRouteCoords] = useState<Coordinates[]>([]);
   const [loading, setLoading] = useState(false);
   const [navigation, setNavigation] = useState(false);
@@ -449,6 +450,7 @@ export default function App() {
     setLoading(true);
     try {
       const target = await geocodeDestination(destination.trim());
+      setDestinationCoordinates(target);
       const axleCount = Math.round(numberOrThrow(truck.axles, 'număr axe'));
 
       const requestBody = {
@@ -546,7 +548,7 @@ export default function App() {
     }
   }
 
-  function startTrip() {
+  async function startTrip() {
     if (routeCoords.length < 2) {
       Alert.alert('Traseu indisponibil', 'Calculează mai întâi traseul camionului.');
       return;
@@ -554,6 +556,21 @@ export default function App() {
     if (!position) {
       Alert.alert('GPS indisponibil', 'Aștept poziția GPS înainte de pornirea cursei.');
       return;
+    }
+    const target = destinationCoordinates || await geocodeDestination(destination.trim()).catch(() => null);
+    if (!target) {
+      Alert.alert('Destinație', 'Nu pot salva destinația pentru recalcularea automată. Calculează din nou traseul.');
+      return;
+    }
+    try {
+      await NativeModules.DrivingTracking?.setNavigationRoute(
+        JSON.stringify(routeCoords),
+        target.latitude,
+        target.longitude,
+        JSON.stringify(truck),
+      );
+    } catch (error) {
+      console.log('Nu am putut salva ruta pentru serviciul GPS:', error);
     }
     setActiveStepIndex(0);
     announcedStepRef.current = -1;
