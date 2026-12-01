@@ -39,6 +39,7 @@ Nu includem chei fictive și nu pretindem că funcțiile furnizorului sunt activ
 
 ## Structura proiectului
 
+- `SETUP_HERE.md` — pașii de activare a licenței și configurarea sigură a credențialelor;
 - `docs/ARCHITECTURE.md` — arhitectură și fluxuri;
 - `docs/FEATURE_MATRIX.md` — funcții și limite de acoperire;
 - `docs/RELEASE_GATES.md` — criterii obligatorii de testare;
