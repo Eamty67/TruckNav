@@ -1,0 +1,21 @@
+{
+  "vehicleType": "articulated_truck",
+  "heightMeters": 4.0,
+  "widthMeters": 2.55,
+  "lengthMeters": 16.5,
+  "grossWeightTons": 40.0,
+  "axleCount": 5,
+  "hazardousGoods": [],
+  "avoid": {
+    "ferries": false,
+    "tunnels": [],
+    "tollRoads": false,
+    "unpavedRoads": true
+  },
+  "speedAlerts": {
+    "enabled": true,
+    "repeatEveryKmh": 5,
+    "cameraFirstWarningMeters": 1500,
+    "cameraRepeatMeters": 500
+  }
+}
