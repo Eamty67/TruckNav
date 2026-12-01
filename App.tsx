@@ -302,11 +302,35 @@ const [showDrivingTimes, setShowDrivingTimes] = useState(false);
     }
   }, [isDriving, position, routeCoords]);
 
-  function speakNavigation(message: string) {
+  async function speakNavigation(message: string) {
     if (!voiceEnabled) return;
-    NativeModules.DrivingTracking?.speak(message)?.catch((error: any) =>
-      console.log('Anunț vocal indisponibil:', error),
-    );
+    const voice = NativeModules.DrivingTracking;
+    if (!voice || typeof voice.speak !== 'function') {
+      console.log('Modulul vocal TruckNav nu este disponibil în această versiune.');
+      return;
+    }
+    try {
+      await voice.speak(message);
+    } catch (error: any) {
+      console.log('Anunț vocal indisponibil:', error);
+    }
+  }
+
+  async function testNavigationVoice() {
+    if (!voiceEnabled) {
+      Alert.alert('Voce dezactivată', 'Activează mai întâi sunetul navigării.');
+      return;
+    }
+    try {
+      const voice = NativeModules.DrivingTracking;
+      if (!voice || typeof voice.speak !== 'function') {
+        throw new Error('Modulul vocal nu este inclus în aplicație. Este necesară recompilarea APK-ului Android.');
+      }
+      await voice.speak('Test TruckNav. Navigarea vocală funcționează. Conduceți prudent.');
+      Alert.alert('Test vocal', 'Comanda vocală a fost trimisă către telefon.');
+    } catch (error: any) {
+      Alert.alert('Voce indisponibilă', error?.message || 'Verifică motorul Text-to-speech și vocea română din setările Android.');
+    }
   }
 
   async function toggleVoice() {
@@ -976,6 +1000,9 @@ const [showDrivingTimes, setShowDrivingTimes] = useState(false);
             <Text style={styles.buttonText}>{voiceEnabled ? '🔊 SUNET ACTIVAT · APASĂ PENTRU OPRIRE' : '🔇 SUNET DEZACTIVAT · APASĂ PENTRU PORNIRE'}</Text>
           </TouchableOpacity>
           <Text style={styles.helpText}>Poți opri sau porni oricând indicațiile vocale. Alegerea se păstrează după închiderea aplicației.</Text>
+          <TouchableOpacity style={styles.blueButton} onPress={testNavigationVoice}>
+            <Text style={styles.buttonText}>🔊 TESTEAZĂ VOCEA NAVIGAȚIEI</Text>
+          </TouchableOpacity>
           <Text style={styles.sectionTitle}>DATE CAMION · RUTARE GRATUITĂ VALHALLA</Text>
           <Text style={styles.helpText}>Fără cheie API și fără card. Traseele folosesc datele OpenStreetMap; restricțiile pot fi incomplete și trebuie verificate cu indicatoarele rutiere.</Text>
           {truckFields.map(({field, label, suffix}) => (
