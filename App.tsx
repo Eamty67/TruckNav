@@ -755,7 +755,7 @@ const [showDrivingTimes, setShowDrivingTimes] = useState(false);
     }
   }
 
-  async function calculateRoute(targetOverride?: Coordinates | null) {
+  async function calculateRoute(targetOverride?: Coordinates | null, preferredRouteIndex: number = 0) {
     Keyboard.dismiss();
     if (!position) {
       Alert.alert('GPS', 'Aștept poziția GPS. Verifică localizarea telefonului.');
@@ -831,8 +831,9 @@ const [showDrivingTimes, setShowDrivingTimes] = useState(false);
       const options = rawTrips.map((trip: any, index: number) => buildRouteOption(trip, index)).filter((option: RouteOption | null): option is RouteOption => option !== null).slice(0, 3);
       if (!options.length) throw new Error('Valhalla nu a returnat un traseu valid pentru camion.');
       setRouteOptions(options);
-      setSelectedRouteIndex(0);
-      const chosen = options[0];
+      const chosenIndex = Math.max(0, Math.min(options.length - 1, Math.floor(preferredRouteIndex)));
+      setSelectedRouteIndex(chosenIndex);
+      const chosen = options[chosenIndex];
       destinationCoordsRef.current = target;
       setRouteCoords(chosen.coords);
       setRouteSummary(chosen.summary);
@@ -850,7 +851,10 @@ const [showDrivingTimes, setShowDrivingTimes] = useState(false);
       loadSpeedCameras(chosen.coords);
       loadRoadWarnings(chosen.coords);
       void loadRoadSpeedLimits(chosen.coords);
-      requestAnimationFrame(() => sendMapCommand('fit', chosen.coords));
+      requestAnimationFrame(() => {
+        if (isDriving && position) sendMapCommand('center', position);
+        else sendMapCommand('fit', chosen.coords);
+      });
     } catch (error: any) {
       Alert.alert('Traseu indisponibil', error?.message || 'A apărut o eroare la calcularea traseului.');
     } finally {
@@ -862,6 +866,17 @@ const [showDrivingTimes, setShowDrivingTimes] = useState(false);
   function selectRoute(index: number) {
     const option = routeOptions[index];
     if (!option) return;
+    // During an active trip, alternates calculated from the original start are behind the truck.
+    // Recalculate all alternatives from the latest GPS position to the same destination.
+    if (isDriving) {
+      if (!position || !destinationCoordsRef.current) {
+        Alert.alert('GPS indisponibil', 'Aștept poziția GPS pentru a schimba ruta în siguranță.');
+        return;
+      }
+      if (routeRequestRef.current) return;
+      void calculateRoute(destinationCoordsRef.current, index);
+      return;
+    }
     setSelectedRouteIndex(index);
     setRouteCoords(option.coords);
     setRouteSummary(option.summary);
