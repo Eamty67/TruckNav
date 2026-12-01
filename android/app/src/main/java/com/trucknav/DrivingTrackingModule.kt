@@ -4,6 +4,7 @@ import android.Manifest
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.os.Build
+import android.media.AudioAttributes
 import android.app.Activity
 import android.net.Uri
 import java.io.File
@@ -56,7 +57,13 @@ class DrivingTrackingModule(private val context: ReactApplicationContext) : Reac
           }
           return@TextToSpeech
         }
-        engine.setSpeechRate(1.12f)
+        engine.setAudioAttributes(
+          AudioAttributes.Builder()
+            .setUsage(AudioAttributes.USAGE_ASSISTANCE_NAVIGATION_GUIDANCE)
+            .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
+            .build()
+        )
+        engine.setSpeechRate(1.0f)
         speechReady = true
         speechInitError = null
         while (true) {
@@ -114,7 +121,7 @@ class DrivingTrackingModule(private val context: ReactApplicationContext) : Reac
   private fun speakNow(engine: TextToSpeech, text: String, promise: Promise) {
     try {
       // Navigația trebuie să rostească imediat instrucțiunea nouă, fără coadă întârziată.
-      val result = engine.speak(text, TextToSpeech.QUEUE_ADD, null, "trucknav-${System.currentTimeMillis()}")
+      val result = engine.speak(text, TextToSpeech.QUEUE_FLUSH, null, "trucknav-${System.currentTimeMillis()}")
       if (result == TextToSpeech.SUCCESS) promise.resolve(true)
       else promise.reject("TTS_SPEAK", "Telefonul nu a putut reda instrucțiunea vocală.")
     } catch (e: Exception) {
