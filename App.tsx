@@ -838,15 +838,26 @@ const [showDrivingTimes, setShowDrivingTimes] = useState(false);
       const clauses = [
         `way(around:${radius},${lat},${lon})[highway][maxspeed];`,
         `way(around:${radius},${lat},${lon})[highway][maxspeed:hgv];`,
-        `node(around:${radius},${lat},${lon})[highway=traffic_signals];`,
+        `node(around:${radius},${lat},${lon})[highway~"traffic_signals|stop|give_way|crossing"];`,
         `node(around:${radius},${lat},${lon})[traffic_sign];`,
+        `node(around:${radius},${lat},${lon})[traffic_sign:forward];`,
+        `node(around:${radius},${lat},${lon})[traffic_sign:backward];`,
+        `node(around:${radius},${lat},${lon})[traffic_signals];`,
+        `node(around:${radius},${lat},${lon})[railway=level_crossing];`,
         `node(around:${radius},${lat},${lon})[maxheight];`,
         `node(around:${radius},${lat},${lon})[maxweight];`,
         `node(around:${radius},${lat},${lon})[maxwidth];`,
+        `node(around:${radius},${lat},${lon})[maxlength];`,
         `node(around:${radius},${lat},${lon})[maxspeed];`,
         `node(around:${radius},${lat},${lon})[hgv];`,
-        `node(around:${radius},${lat},${lon})[highway=stop];`,
-        `node(around:${radius},${lat},${lon})[highway=give_way];`,
+        `way(around:${radius},${lat},${lon})[traffic_sign];`,
+        `way(around:${radius},${lat},${lon})[traffic_sign:forward];`,
+        `way(around:${radius},${lat},${lon})[traffic_sign:backward];`,
+        `way(around:${radius},${lat},${lon})[maxheight];`,
+        `way(around:${radius},${lat},${lon})[maxweight];`,
+        `way(around:${radius},${lat},${lon})[maxwidth];`,
+        `way(around:${radius},${lat},${lon})[maxlength];`,
+        `way(around:${radius},${lat},${lon})[hgv];`,
       ].join('');
       const query = `[out:json][timeout:25];(${clauses});out tags geom;`;
       // Folosim mai multe instanțe publice Overpass. Dacă una este ocupată sau
@@ -878,6 +889,64 @@ const [showDrivingTimes, setShowDrivingTimes] = useState(false);
       const currentProgress = routeProgressMeters(currentPosition, route);
       const warnings: RoadWarning[] = [];
       const limits: RoadSpeedLimit[] = [];
+      const addRoadWarning = (id: string, tags: any, point: Coordinates) => {
+        if (!Number.isFinite(point.latitude) || !Number.isFinite(point.longitude)) return;
+        const lateral = distanceToRouteMeters(point, route);
+        if (lateral > 65) return;
+        const progress = routeProgressMeters(point, route);
+        if (progress < currentProgress - 100 || progress > currentProgress + 2200) return;
+        const raw = String(tags.traffic_sign || tags['traffic_sign:forward'] || tags['traffic_sign:backward'] || '').toLowerCase();
+        const code = raw.replace(/[;,_ ]/g, '');
+        const isSignal = tags.highway === 'traffic_signals' || tags.traffic_signals !== undefined;
+        let title = 'Indicator rutier';
+        let announcement = 'Atenție, urmează un indicator rutier. Reduceți viteza și respectați semnalizarea.';
+        if (isSignal) {
+          title = 'Semafor';
+          announcement = 'Atenție, semafor în față. Reduceți viteza și respectați culoarea semaforului.';
+        } else if (/giveway|yield|205|cedeazatre/.test(code) || tags.highway === 'give_way') {
+          title = 'Cedează trecerea';
+          announcement = 'Atenție, indicator Cedează trecerea. Reduceți viteza și acordați prioritate.';
+        } else if (/stop|206|oprire/.test(code) || tags.highway === 'stop') {
+          title = 'STOP';
+          announcement = 'Atenție, indicator STOP. Opriți complet camionul și acordați prioritate.';
+        } else if (/noentry|do_not_enter|interzis/.test(code) || (tags.access === 'no' && tags.oneway === '-1')) {
+          title = 'Acces interzis';
+          announcement = 'Atenție, indicator Acces interzis. Nu intrați pe acel drum.';
+        } else if (tags.maxheight || tags['maxheight:conditional']) {
+          const value = tags.maxheight || tags['maxheight:conditional'];
+          title = 'Limitare de înălțime ' + value;
+          announcement = 'Atenție, limitare de înălțime ' + value + '. Verificați înălțimea camionului.';
+        } else if (tags.maxweight || tags['maxweight:conditional']) {
+          const value = tags.maxweight || tags['maxweight:conditional'];
+          title = 'Limitare de tonaj ' + value;
+          announcement = 'Atenție, limitare de greutate ' + value + '. Verificați masa camionului.';
+        } else if (tags.maxwidth) {
+          title = 'Limitare de lățime ' + tags.maxwidth;
+          announcement = 'Atenție, limitare de lățime ' + tags.maxwidth + '. Verificați lățimea camionului.';
+        } else if (tags.maxlength) {
+          title = 'Limitare de lungime ' + tags.maxlength;
+          announcement = 'Atenție, limitare de lungime ' + tags.maxlength + '. Verificați lungimea camionului.';
+        } else if (tags.maxspeed || tags['maxspeed:hgv']) {
+          const value = tags['maxspeed:hgv'] || tags.maxspeed;
+          title = 'Limitare de viteză ' + value;
+          announcement = 'Atenție, urmează limitarea de viteză ' + value + '. Reduceți viteza.';
+        } else if (tags.hgv === 'no' || tags.motor_vehicle === 'no') {
+          title = 'Acces interzis camioanelor';
+          announcement = 'Atenție, acces interzis camioanelor. Nu continuați pe acel drum.';
+        } else if (tags.railway === 'level_crossing' || tags.railway === 'crossing') {
+          title = 'Trecere la nivel cu calea ferată';
+          announcement = 'Atenție, trecere la nivel cu calea ferată.';
+        } else if (tags.highway === 'crossing' || tags.crossing) {
+          title = 'Trecere de pietoni';
+          announcement = 'Atenție, urmează trecere de pietoni.';
+        } else if (raw) {
+          title = 'Indicator ' + raw.replace(/[_;]/g, ' ');
+          announcement = 'Atenție, urmează indicatorul ' + title + '. Respectați semnalizarea.';
+        } else {
+          return;
+        }
+        warnings.push({id, latitude: point.latitude, longitude: point.longitude, kind: isSignal ? 'signal' : 'sign', title, announcement});
+      };
       for (const item of data.elements) {
         const tags = item.tags || {};
         if (item.type === 'way' && Array.isArray(item.geometry)) {
@@ -907,53 +976,19 @@ const [showDrivingTimes, setShowDrivingTimes] = useState(false);
               }
             }
           }
+          const wayPoints: Coordinates[] = Array.isArray(item.geometry)
+            ? item.geometry.map((p: any) => ({latitude: Number(p.lat), longitude: Number(p.lon)}))
+                .filter((p: Coordinates) => Number.isFinite(p.latitude) && Number.isFinite(p.longitude))
+            : [];
+          const wayPoint = wayPoints.length
+            ? wayPoints.reduce((best: Coordinates, point: Coordinates) =>
+                distanceMeters(point, currentPosition) < distanceMeters(best, currentPosition) ? point : best, wayPoints[0])
+            : item.center ? {latitude: Number(item.center.lat), longitude: Number(item.center.lon)} : null;
+          if (wayPoint) addRoadWarning('way-' + String(item.id), tags, wayPoint);
           continue;
         }
         const point = {latitude: Number(item.lat), longitude: Number(item.lon)};
-        if (!Number.isFinite(point.latitude) || !Number.isFinite(point.longitude)) continue;
-        const lateral = distanceToRouteMeters(point, route);
-        if (lateral > 65) continue;
-        const progress = routeProgressMeters(point, route);
-        if (progress < currentProgress - 100 || progress > currentProgress + 2200) continue;
-        const raw = String(tags.traffic_sign || '').toLowerCase();
-        const code = raw.replace(/[;,_ ]/g, '');
-        const isSignal = tags.highway === 'traffic_signals';
-        let title = 'Indicator rutier';
-        let announcement = 'Atenție, urmează un indicator rutier. Reduceți viteza și respectați semnalizarea.';
-        if (isSignal) {
-          title = 'Semafor';
-          announcement = 'Atenție, semafor în față. Reduceți viteza și respectați culoarea semaforului.';
-        } else if (/giveway|yield|205|cedeazatre/.test(code) || tags.highway === 'give_way') {
-          title = 'Cedează trecerea';
-          announcement = 'Atenție, indicator Cedează trecerea. Reduceți viteza și acordați prioritate.';
-        } else if (/stop|206|oprire/.test(code) || tags.highway === 'stop') {
-          title = 'STOP';
-          announcement = 'Atenție, indicator STOP. Opriți complet camionul și acordați prioritate.';
-        } else if (/noentry|do_not_enter|interzis/.test(code)) {
-          title = 'Acces interzis';
-          announcement = 'Atenție, indicator Acces interzis. Nu intrați pe acel drum.';
-        } else if (tags.maxheight) {
-          title = 'Limitare de înălțime ' + tags.maxheight;
-          announcement = 'Atenție, limitare de înălțime ' + tags.maxheight + '. Verificați înălțimea camionului.';
-        } else if (tags.maxweight) {
-          title = 'Limitare de tonaj ' + tags.maxweight;
-          announcement = 'Atenție, limitare de greutate ' + tags.maxweight + '. Verificați masa camionului.';
-        } else if (tags.maxwidth) {
-          title = 'Limitare de lățime ' + tags.maxwidth;
-          announcement = 'Atenție, limitare de lățime ' + tags.maxwidth + '. Verificați lățimea camionului.';
-        } else if (tags.maxspeed) {
-          title = 'Limitare de viteză ' + tags.maxspeed;
-          announcement = 'Atenție, urmează limitarea de viteză ' + tags.maxspeed + '. Reduceți viteza.';
-        } else if (tags.hgv === 'no') {
-          title = 'Acces interzis camioanelor';
-          announcement = 'Atenție, acces interzis camioanelor. Nu continuați pe acel drum.';
-        } else if (tags.traffic_sign) {
-          title = 'Indicator ' + String(tags.traffic_sign).replace(/[_;]/g, ' ');
-          announcement = 'Atenție, urmează indicatorul ' + title + '. Respectați semnalizarea.';
-        } else {
-          continue;
-        }
-        warnings.push({id: String(item.id), latitude: point.latitude, longitude: point.longitude, kind: isSignal ? 'signal' : 'sign', title, announcement});
+        addRoadWarning('node-' + String(item.id), tags, point);
       }
       setRoadWarnings(Array.from(new Map(warnings.map(item => [item.id, item])).values()));
       setRoadSpeedLimits(previous => {
