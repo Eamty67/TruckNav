@@ -57,7 +57,7 @@ class DrivingTrackingModule(private val context: ReactApplicationContext) : Reac
           }
           return@TextToSpeech
         }
-        engine.setSpeechRate(0.96f)
+        engine.setSpeechRate(1.12f)
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP) {
           engine.setAudioAttributes(
             AudioAttributes.Builder()
@@ -122,7 +122,8 @@ class DrivingTrackingModule(private val context: ReactApplicationContext) : Reac
 
   private fun speakNow(engine: TextToSpeech, text: String, promise: Promise) {
     try {
-      val result = engine.speak(text, TextToSpeech.QUEUE_ADD, null, "trucknav-${System.currentTimeMillis()}")
+      // Navigația trebuie să rostească imediat instrucțiunea nouă, fără coadă întârziată.
+      val result = engine.speak(text, TextToSpeech.QUEUE_FLUSH, null, "trucknav-${System.currentTimeMillis()}")
       if (result == TextToSpeech.SUCCESS) promise.resolve(true)
       else promise.reject("TTS_SPEAK", "Telefonul nu a putut reda instrucțiunea vocală.")
     } catch (e: Exception) {
