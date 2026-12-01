@@ -530,8 +530,11 @@ const [showDrivingTimes, setShowDrivingTimes] = useState(false);
     const currentProgress = routeProgressMeters(position, routeCoords);
     let nearest: {record: RoadSpeedLimit; distance: number} | null = null;
     for (const record of roadSpeedLimits) {
+      // GPS-ul camionului poate fi deplasat lateral față de axul drumului
+      // (precizie telefon, benzi late, drumuri paralele). Păstrăm potrivirea
+      // strictă pe geometria rutei, dar permitem o toleranță GPS realistă.
       const distance = distanceToRouteMeters(position, record.coordinates);
-      if (distance <= 45 && (!nearest || distance < nearest.distance)) nearest = {record, distance};
+      if (distance <= 75 && (!nearest || distance < nearest.distance)) nearest = {record, distance};
     }
 
     // Caută înainte pe traseu următorul segment cu limită mai mică.
@@ -549,7 +552,7 @@ const [showDrivingTimes, setShowDrivingTimes] = useState(false);
             closestPoint = coordinate;
           }
         }
-        if (lateral > 45) continue;
+        if (lateral > 75) continue;
         const progress = routeProgressMeters(closestPoint, routeCoords);
         const remaining = progress - currentProgress;
         if (remaining < 35 || remaining > 450) continue;
@@ -841,7 +844,7 @@ const [showDrivingTimes, setShowDrivingTimes] = useState(false);
     try {
       const lat = currentPosition.latitude.toFixed(5);
       const lon = currentPosition.longitude.toFixed(5);
-      const radius = 1500;
+      const radius = 2200;
       const clauses = [
         `way(around:${radius},${lat},${lon})[highway][maxspeed];`,
         `way(around:${radius},${lat},${lon})[highway][maxspeed:hgv];`,
@@ -856,14 +859,32 @@ const [showDrivingTimes, setShowDrivingTimes] = useState(false);
         `node(around:${radius},${lat},${lon})[highway=give_way];`,
       ].join('');
       const query = `[out:json][timeout:25];(${clauses});out tags geom;`;
-      const response = await fetch(OVERPASS_URL, {
-        method: 'POST',
-        headers: {'Content-Type': 'application/x-www-form-urlencoded; charset=UTF-8'},
-        body: `data=${encodeURIComponent(query)}`,
-      });
-      if (!response.ok) throw new Error(`Overpass HTTP ${response.status}`);
-      const data = await response.json();
-      if (!Array.isArray(data?.elements)) throw new Error('Răspuns Overpass invalid.');
+      // Folosim mai multe instanțe publice Overpass. Dacă una este ocupată sau
+      // indisponibilă, încercăm următoarea fără să pierdem ultima hartă validă.
+      const overpassEndpoints = [
+        OVERPASS_URL,
+        'https://overpass.kumi.systems/api/interpreter',
+        'https://overpass.private.coffee/api/interpreter',
+      ];
+      let data: any = null;
+      let lastOverpassError: any = null;
+      for (const endpoint of overpassEndpoints) {
+        try {
+          const response = await fetch(endpoint, {
+            method: 'POST',
+            headers: {'Content-Type': 'application/x-www-form-urlencoded; charset=UTF-8'},
+            body: `data=${encodeURIComponent(query)}`,
+          });
+          if (!response.ok) throw new Error(`Overpass HTTP ${response.status}`);
+          const candidate = await response.json();
+          if (!Array.isArray(candidate?.elements)) throw new Error('Răspuns Overpass invalid.');
+          data = candidate;
+          break;
+        } catch (endpointError) {
+          lastOverpassError = endpointError;
+        }
+      }
+      if (!data) throw lastOverpassError || new Error('Toate serverele Overpass sunt indisponibile.');
       const currentProgress = routeProgressMeters(currentPosition, route);
       const warnings: RoadWarning[] = [];
       const limits: RoadSpeedLimit[] = [];
