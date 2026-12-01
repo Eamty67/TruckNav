@@ -158,6 +158,26 @@ function routeProgressMeters(point: Coordinates, route: Coordinates[]): number {
   }
   return bestProgress;
 }
+// Eșantionează după distanța reală, nu după numărul coordonatelor din polilinie.
+function sampleRouteByDistance(points: Coordinates[], intervalMeters: number, maxSamples: number): Coordinates[] {
+  if (points.length < 2) return points.slice(0, 1);
+  const samples: Coordinates[] = [points[0]];
+  let distanceSinceSample = 0;
+  let previous = points[0];
+  for (let i = 1; i < points.length; i++) {
+    const current = points[i];
+    distanceSinceSample += distanceMeters(previous, current);
+    if (distanceSinceSample >= intervalMeters) {
+      samples.push(current);
+      distanceSinceSample = 0;
+      if (samples.length >= maxSamples) break;
+    }
+    previous = current;
+  }
+  const last = points[points.length - 1];
+  if (samples.length < maxSamples && distanceMeters(samples[samples.length - 1], last) > 40) samples.push(last);
+  return samples;
+}
 function buildRouteOption(trip: any, index: number): RouteOption | null {
   if (!Array.isArray(trip?.legs) || !trip.legs.length) return null;
   const coords: Coordinates[] = [];
@@ -791,8 +811,8 @@ const [showDrivingTimes, setShowDrivingTimes] = useState(false);
     activeSpeedLimitRef.current = '';
     lastSpeedAlertBucketRef.current = 0;
     if (points.length < 2) return;
-    const stride = Math.max(1, Math.floor(points.length / 45));
-    const samples = points.filter((_, index) => index % stride === 0).slice(0, 45);
+    // Acoperire densă a traseului; 45 de coordonate lăsau segmente de kilometri neverificate.
+    const samples = sampleRouteByDistance(points, 300, 500);
     const clauses = samples.map(point => {
       const lat = point.latitude.toFixed(5);
       const lon = point.longitude.toFixed(5);
@@ -800,7 +820,7 @@ const [showDrivingTimes, setShowDrivingTimes] = useState(false);
         way(around:55,${lat},${lon})[highway][maxspeed:hgv];
         node(around:35,${lat},${lon})[maxspeed];`;
     }).join('');
-    const query = `[out:json][timeout:25];(${clauses});out tags geom;`;
+    const query = `[out:json][timeout:50];(${clauses});out tags geom;`;
     try {
       const response = await fetch(OVERPASS_URL, {
         method: 'POST',
@@ -819,12 +839,10 @@ const [showDrivingTimes, setShowDrivingTimes] = useState(false);
               .filter((point: Coordinates) => Number.isFinite(point.latitude) && Number.isFinite(point.longitude));
         if (limitKmh === null || geometry.length === 0) return null;
         const roadName = String(tags.name || tags.ref || (tags.highway ? 'drumul de tip ' + tags.highway : 'drumul curent'));
-        const compactGeometry = geometry.length > 80
-          ? geometry.filter((_: Coordinates, index: number) => index % Math.ceil(geometry.length / 80) === 0)
-          : geometry;
+        // Păstrăm geometria completă pentru potrivirea corectă cu poziția camionului.
         return {
           id: String(item.type || 'way') + '-' + String(item.id),
-          coordinates: compactGeometry,
+          coordinates: geometry,
           limitKmh,
           roadName,
           roadType: String(tags.highway || 'unknown'),
@@ -849,8 +867,8 @@ const [showDrivingTimes, setShowDrivingTimes] = useState(false);
     passedWarningsRef.current.clear();
     lastWarningDistancesRef.current.clear();
     if (points.length < 2) return;
-    const stride = Math.max(1, Math.floor(points.length / 35));
-    const samples = points.filter((_, index) => index % stride === 0);
+    // Căutăm indicatoare și semafoare pe toată lungimea traseului, la intervale reale de 180 m.
+    const samples = sampleRouteByDistance(points, 180, 700);
     const clauses = samples.map(point => {
       const lat = point.latitude.toFixed(5);
       const lon = point.longitude.toFixed(5);
@@ -864,7 +882,7 @@ const [showDrivingTimes, setShowDrivingTimes] = useState(false);
         node(around:65,${lat},${lon})[highway=stop];
         node(around:65,${lat},${lon})[highway=give_way];`;
     }).join('');
-    const query = `[out:json][timeout:25];(${clauses});out body;`;
+    const query = `[out:json][timeout:50];(${clauses});out body;`;
     try {
       const response = await fetch(OVERPASS_URL, {
         method: 'POST',
