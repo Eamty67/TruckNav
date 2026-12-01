@@ -19,6 +19,7 @@ type TruckSettings = {
 };
 type SavedDestination = {id: string; name: string};
 type SpeedCamera = {id: string; latitude: number; longitude: number; maxspeed?: string};
+type RovinietaCameraZone = {id: string; latitude: number; longitude: number; label: string};
 type RoadWarning = {id: string; latitude: number; longitude: number; kind: 'signal' | 'sign'; title: string; announcement: string};
 type RoadSpeedLimit = {id: string; coordinates: Coordinates[]; limitKmh: number; roadName: string; roadType: string; source: string};
 type RouteOption = {id: string; label: string; coords: Coordinates[]; summary: string; instructions: string[]; steps: RouteStep[]};
@@ -254,6 +255,9 @@ const [showDrivingTimes, setShowDrivingTimes] = useState(false);
   const [activeStepIndex, setActiveStepIndex] = useState(0);
   const [speedCameras, setSpeedCameras] = useState<SpeedCamera[]>([]);
   const [roadWarnings, setRoadWarnings] = useState<RoadWarning[]>([]);
+  const announcedCameraStagesRef = useRef<Set<string>>(new Set());
+  const passedSpeedCamerasRef = useRef<Set<string>>(new Set());
+  const lastCameraDistancesRef = useRef<Map<string, number>>(new Map());
   const announcedWarningsRef = useRef<Set<string>>(new Set());
   const passedWarningsRef = useRef<Set<string>>(new Set());
   const lastWarningDistancesRef = useRef<Map<string, number>>(new Map());
@@ -414,6 +418,39 @@ const [showDrivingTimes, setShowDrivingTimes] = useState(false);
       break;
     }
   }, [isDriving, position, roadWarnings, routeCoords]);
+
+  useEffect(() => {
+    if (!isDriving || !position || speedCameras.length === 0 || routeCoords.length < 2) return;
+    const currentProgress = routeProgressMeters(position, routeCoords);
+    for (const camera of speedCameras) {
+      const id = camera.id;
+      if (passedSpeedCamerasRef.current.has(id)) continue;
+      const lateralDistance = distanceToRouteMeters(camera, routeCoords);
+      if (lateralDistance > 45) continue;
+      const cameraProgress = routeProgressMeters(camera, routeCoords);
+      const distance = cameraProgress - currentProgress;
+      if (currentProgress - cameraProgress > 25 && distanceToRouteMeters(position, routeCoords) < 35) {
+        passedSpeedCamerasRef.current.add(id);
+        lastCameraDistancesRef.current.delete(id);
+        continue;
+      }
+      const previousDistance = lastCameraDistancesRef.current.get(id);
+      const stages = [
+        {key: '1500', limit: 1500, prefix: 'În 1,5 kilometri: radar fix.'},
+        {key: '1000', limit: 1000, prefix: 'Într-un kilometru: radar fix.'},
+        {key: '500', limit: 500, prefix: 'În 500 de metri: radar fix.'},
+      ];
+      const nextStage = previousDistance === undefined
+        ? (distance <= 1500 && distance >= -25
+            ? stages.find(stage => distance <= stage.limit)
+            : undefined)
+        : stages.find(stage => previousDistance > stage.limit && distance <= stage.limit);
+      lastCameraDistancesRef.current.set(id, distance);
+      if (!nextStage || announcedCameraStagesRef.current.has(id + ':' + nextStage.key)) continue;
+      announcedCameraStagesRef.current.add(id + ':' + nextStage.key);
+      speakNavigation(nextStage.prefix);
+    }
+  }, [isDriving, position, speedCameras, routeCoords]);
 
   useEffect(() => {
     if (!isDriving || !position || roadSpeedLimits.length === 0 || routeCoords.length < 2) return;
@@ -620,6 +657,9 @@ const [showDrivingTimes, setShowDrivingTimes] = useState(false);
   }
 
   async function loadSpeedCameras(points: Coordinates[]) {
+    announcedCameraStagesRef.current.clear();
+    passedSpeedCamerasRef.current.clear();
+    lastCameraDistancesRef.current.clear();
     setSpeedCameras([]);
     if (points.length < 2) return;
     const latitudes = points.map(point => point.latitude);
