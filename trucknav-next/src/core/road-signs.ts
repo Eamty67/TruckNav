@@ -25,7 +25,7 @@ export function classifyOsmRoadSign(tags: Record<string, string | undefined>): O
   const traffic = tags.traffic_sign;
   const barrier = tags.barrier;
   const crossing = tags.railway;
-  const maxheight = tags.maxheight || tags.maxheight:conditional;
+  const maxheight = tags.maxheight || tags['maxheight:conditional'];
   const maxweight = tags.maxweight || tags.maxweight:conditional;
   const maxwidth = tags.maxwidth;
   const maxlength = tags.maxlength;
