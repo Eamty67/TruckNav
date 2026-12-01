@@ -529,7 +529,7 @@ const [showDrivingTimes, setShowDrivingTimes] = useState(false);
         const key = upcoming.record.id + ':' + upcoming.record.limitKmh;
         if (!announcedUpcomingSpeedRef.current.has(key)) {
           announcedUpcomingSpeedRef.current.add(key);
-          speakNavigation('Atenție! Urmează un sector de drum cu viteză redusă. Limita maximă pentru camion va fi de ' +
+          speakNavigation('Atenție! În aproximativ 500 de metri urmează un drum cu viteză redusă. Limita maximă pentru camion va fi de ' +
             upcoming.record.limitKmh + ' kilometri pe oră.');
         }
       }
@@ -549,7 +549,7 @@ const [showDrivingTimes, setShowDrivingTimes] = useState(false);
       activeSpeedLimitRef.current = roadKey;
       lastSpeedAlertBucketRef.current = 0;
       setActiveSpeedLimit(record);
-      speakNavigation('Ai intrat pe ' + record.roadName + '. Limita maximă de viteză pentru camion pe acest drum este ' +
+      speakNavigation('Intri pe drumul ' + record.roadName + '. Limita maximă de viteză pentru camion pe acest drum este ' +
         record.limitKmh + ' kilometri pe oră.');
       return;
     }
