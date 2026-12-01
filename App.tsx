@@ -259,6 +259,7 @@ const [showDrivingTimes, setShowDrivingTimes] = useState(false);
   const lastWarningDistancesRef = useRef<Map<string, number>>(new Map());
   const [roadSpeedLimits, setRoadSpeedLimits] = useState<RoadSpeedLimit[]>([]);
   const activeSpeedLimitRef = useRef<string>('');
+  const announcedUpcomingSpeedRef = useRef<Set<string>>(new Set());
   const lastSpeedAlertBucketRef = useRef<number>(0);
   const [activeSpeedLimit, setActiveSpeedLimit] = useState<RoadSpeedLimit | null>(null);
   const [routeSpeedLimits, setRouteSpeedLimits] = useState<string[]>([]);
@@ -397,8 +398,7 @@ const [showDrivingTimes, setShowDrivingTimes] = useState(false);
         ? (distance <= stages[0].limit
             ? stages.find(stage => distance <= stage.limit) || stages[stages.length - 1]
             : undefined)
-        : stages.find(stage => previousDistance > stage.limit && distance <= stage.limit);
-      lastWarningDistancesRef.current.set(id, distance);
+        : stages.find(stage => previousDistance > stage.limit && distance <= stage.limit);      lastWarningDistancesRef.current.set(id, distance);
       if (!nextStage || announcedWarningsRef.current.has(id + ':' + nextStage.key)) continue;
       announcedWarningsRef.current.add(id + ':' + nextStage.key);
       let instruction = 'Indicator rutier. Respectați semnalizarea.';
@@ -416,12 +416,47 @@ const [showDrivingTimes, setShowDrivingTimes] = useState(false);
   }, [isDriving, position, roadWarnings, routeCoords]);
 
   useEffect(() => {
-    if (!isDriving || !position || roadSpeedLimits.length === 0) return;
+    if (!isDriving || !position || roadSpeedLimits.length === 0 || routeCoords.length < 2) return;
+    const currentProgress = routeProgressMeters(position, routeCoords);
     let nearest: {record: RoadSpeedLimit; distance: number} | null = null;
     for (const record of roadSpeedLimits) {
       const distance = distanceToRouteMeters(position, record.coordinates);
       if (distance <= 45 && (!nearest || distance < nearest.distance)) nearest = {record, distance};
     }
+
+    // Caută înainte pe traseu următorul segment cu limită mai mică.
+    // Folosește poziția segmentului pe ruta calculată, nu distanța în linie dreaptă.
+    if (nearest) {
+      let upcoming: {record: RoadSpeedLimit; progress: number; lateral: number} | null = null;
+      for (const record of roadSpeedLimits) {
+        if (record.limitKmh >= nearest.record.limitKmh || !record.coordinates.length) continue;
+        let closestPoint = record.coordinates[0];
+        let lateral = Infinity;
+        for (const coordinate of record.coordinates) {
+          const distance = distanceToRouteMeters(coordinate, routeCoords);
+          if (distance < lateral) {
+            lateral = distance;
+            closestPoint = coordinate;
+          }
+        }
+        if (lateral > 45) continue;
+        const progress = routeProgressMeters(closestPoint, routeCoords);
+        const remaining = progress - currentProgress;
+        if (remaining < 35 || remaining > 450) continue;
+        if (!upcoming || remaining < upcoming.progress - currentProgress) {
+          upcoming = {record, progress, lateral};
+        }
+      }
+      if (upcoming) {
+        const key = upcoming.record.id + ':' + upcoming.record.limitKmh;
+        if (!announcedUpcomingSpeedRef.current.has(key)) {
+          announcedUpcomingSpeedRef.current.add(key);
+          speakNavigation('Atenție! Urmează un sector de drum cu viteză redusă. Limita maximă pentru camion va fi de ' +
+            upcoming.record.limitKmh + ' kilometri pe oră.');
+        }
+      }
+    }
+
     if (!nearest) {
       if (activeSpeedLimitRef.current) {
         activeSpeedLimitRef.current = '';
@@ -436,7 +471,8 @@ const [showDrivingTimes, setShowDrivingTimes] = useState(false);
       activeSpeedLimitRef.current = roadKey;
       lastSpeedAlertBucketRef.current = 0;
       setActiveSpeedLimit(record);
-      speakNavigation('Ai intrat pe ' + record.roadName + '. Limita de viteză pentru camion este ' + record.limitKmh + ' kilometri pe oră.');
+      speakNavigation('Ai intrat pe ' + record.roadName + '. Limita maximă de viteză pentru camion pe acest drum este ' +
+        record.limitKmh + ' kilometri pe oră.');
       return;
     }
     const speed = Number(gpsSpeedKmh ?? 0);
@@ -453,7 +489,7 @@ const [showDrivingTimes, setShowDrivingTimes] = useState(false);
     } else if (bucket < lastSpeedAlertBucketRef.current) {
       lastSpeedAlertBucketRef.current = bucket;
     }
-  }, [isDriving, position, roadSpeedLimits, gpsSpeedKmh]);
+  }, [isDriving, position, roadSpeedLimits, gpsSpeedKmh, routeCoords]);
 
   useEffect(() => {
     if (!isDriving || !mapReady || !position) return;
@@ -619,6 +655,7 @@ const [showDrivingTimes, setShowDrivingTimes] = useState(false);
   }
 
   async function loadRoadSpeedLimits(points: Coordinates[]) {
+    announcedUpcomingSpeedRef.current.clear();
     setRoadSpeedLimits([]);
     setActiveSpeedLimit(null);
     activeSpeedLimitRef.current = '';
@@ -797,8 +834,7 @@ const [showDrivingTimes, setShowDrivingTimes] = useState(false);
           {lat: targetLat, lon: targetLon, type: 'break'},
         ],
         costing: 'truck',
-        alternates: 2,
-        costing_options: {
+        alternates: 2,        costing_options: {
           truck: {
             height: Number(truck.height.replace(',', '.')),
             width: Number(truck.width.replace(',', '.')),
