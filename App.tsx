@@ -373,23 +373,26 @@ const [showDrivingTimes, setShowDrivingTimes] = useState(false);
     for (const warning of roadWarnings) {
       const id = warning.id;
       if (passedWarningsRef.current.has(id)) continue;
-      const distance = distanceMeters(position, warning);
       const warningProgress = routeProgressMeters(warning, routeCoords);
+      const distance = warningProgress - currentProgress;
+      const lateralDistance = distanceToRouteMeters(warning, routeCoords);
       const progressPast = currentProgress - warningProgress;
       const previousDistance = lastWarningDistancesRef.current.get(id);
-      if (progressPast > 12) {
+      // Nu considerăm obiectivul depășit din cauza unei abateri GPS; cerem poziție pe traseu
+      // și o depășire clară în direcția de mers.
+      if (lateralDistance > 45) continue;
+      if (progressPast > 18 && distanceToRouteMeters(position, routeCoords) < 35) {
         passedWarningsRef.current.add(id);
         lastWarningDistancesRef.current.delete(id);
         continue;
       }
-      // Anunțăm din timp și folosim mesaje scurte, ca să poată fi rostite înainte de obiectiv.
-      const stages = warning.kind === 'signal'
-        ? [
-            {key: '300', limit: 300, prefix: 'În 300 de metri: '},
-            {key: '150', limit: 150, prefix: 'În 150 de metri: '},
-            {key: '50', limit: 50, prefix: 'În 50 de metri: '},
-          ]
-        : [{key: '250', limit: 250, prefix: 'În 250 de metri: '}];
+      // Anunțuri scurte, pe distanța rămasă de-a lungul traseului, nu în linie dreaptă.
+      const stages = [
+        {key: '150', limit: 150, prefix: 'În 150 de metri: '},
+        {key: '100', limit: 100, prefix: 'În 100 de metri: '},
+        {key: '50', limit: 50, prefix: 'În 50 de metri: '},
+        {key: '10', limit: 10, prefix: 'În 10 metri: '},
+      ];
       const nextStage = previousDistance === undefined
         ? (distance <= stages[0].limit
             ? stages.find(stage => distance <= stage.limit) || stages[stages.length - 1]
@@ -399,12 +402,12 @@ const [showDrivingTimes, setShowDrivingTimes] = useState(false);
       if (!nextStage || announcedWarningsRef.current.has(id + ':' + nextStage.key)) continue;
       announcedWarningsRef.current.add(id + ':' + nextStage.key);
       let instruction = 'Indicator rutier. Respectați semnalizarea.';
-      if (warning.kind === 'signal') instruction = 'Semafor în față. Reduceți viteza și respectați culoarea.';
-      else if (/STOP/i.test(warning.title)) instruction = 'STOP în față. Opriți complet.';
-      else if (/cedează/i.test(warning.title)) instruction = 'Cedează trecerea în față. Reduceți viteza.';
-      else if (/înălțime/i.test(warning.title)) instruction = warning.title + '. Verificați înălțimea camionului.';
-      else if (/tonaj|greutate/i.test(warning.title)) instruction = warning.title + '. Verificați masa camionului.';
-      else if (/lățime/i.test(warning.title)) instruction = warning.title + '. Verificați lățimea camionului.';
+      if (warning.kind === 'signal') instruction = 'Semafor în față. Atenție la culoare.';
+      else if (/STOP/i.test(warning.title)) instruction = 'STOP. Opriți complet.';
+      else if (/cedează/i.test(warning.title)) instruction = 'Cedează trecerea. Reduceți viteza.';
+      else if (/înălțime/i.test(warning.title)) instruction = warning.title + '. Verificați camionul.';
+      else if (/tonaj|greutate/i.test(warning.title)) instruction = warning.title + '. Verificați masa.';
+      else if (/lățime/i.test(warning.title)) instruction = warning.title + '. Verificați lățimea.';
       else if (/viteză/i.test(warning.title)) instruction = warning.title + '. Reduceți viteza.';
       else instruction = warning.title + '. Respectați indicatorul.';
       speakNavigation(nextStage.prefix + instruction);
