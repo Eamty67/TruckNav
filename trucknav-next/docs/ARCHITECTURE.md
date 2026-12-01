@@ -1,94 +1,62 @@
-# Arhitectura TruckNav Next
+# Arhitectura TruckNav Next — open source
 
-## 1. Principiu de proiectare
+## Principiu
 
-Aplicația are un singur motor autoritar de navigație. Nu desenăm o rută într-un WebView și nu rulăm separat o a doua rută ascunsă. Poziția map-matched, ruta activă, progresul, limitele și avertizările provin din aceeași sesiune de navigație.
+Un singur navigator activ controlează poziția map-matched, ruta, manevrele și recalcularea. Nu păstrăm două trasee concurente.
 
-## 2. Componente
+## Stack gratuit / open source
 
-### Android / Kotlin
-- **HERE MapView + VisualNavigator**: hartă nativă, poziție map-matched, traseu și manevre.
-- **RoutingEngine**: rute truck și alternative, folosind specificația completă a camionului.
-- **Navigator / VisualNavigator**: ghidare pas cu pas, progres și evenimente.
-- **WarnerEngine**: camere de siguranță, restricții camion, indicatoare, zone și avertizări suportate de HERE.
-- **TrafficEngine**: incidente și trafic de-a lungul rutei.
-- **DynamicRoutingEngine**: propuneri periodice de rute mai rapide pe baza traficului.
-- **Android foreground service**: sesiune de navigație persistentă și notificare de navigație.
-- **TextToSpeech**: voce română; audio focus de navigație și prioritizare pentru avertizări urgente.
+- **Android UI:** React Native existent + modul nativ Kotlin pentru servicii Android.
+- **Hartă:** MapLibre Native / MapLibre React Native.
+- **Date:** OpenStreetMap, cu atribuire.
+- **Rutare:** Valhalla self-hosted, profil `truck`.
+- **Geocodare:** Nominatim sau Photon self-hosted.
+- **Voce:** Android TextToSpeech, limba română.
+- **Backend comunitar:** API propriu, PostgreSQL + PostGIS; WebSocket/SSE pentru evenimente din apropiere.
+- **Offline:** regiuni OSM și grafuri Valhalla generate pentru zone descărcate.
 
-### Backend comunitar (modul separat)
-- autentificare anonimă/cont;
-- raportare accident, poliție, radar raportat, obstacol, vehicul oprit, drum închis, lucrări și pericol;
-- expirare automată a raportărilor;
-- deduplicare, reputație/confirmări și protecție anti-spam;
-- moderare și audit;
-- distribuție geografică a evenimentelor către șoferii din apropiere.
+## Rutare camion
 
-Raportările comunitare nu trebuie confundate cu camerele oficiale sau cu limitele legale furnizate de hartă.
+Profilul conține înălțime, lățime, lungime, greutate totală, sarcină pe axă, număr de axe, ADR/hazmat și opțiuni de evitare. Parametrii sunt trimiși la fiecare calcul și recalculare. Valhalla truck costing verifică accesul camionului și restricțiile de dimensiuni/greutate mapate în OSM.
 
-## 3. Rutare camion
+Datele lipsă nu sunt echivalente cu drum permis. Aplicația trebuie să semnaleze că acoperirea restricțiilor este incompletă.
 
-Profil obligatoriu:
-- înălțime totală;
-- lățime;
-- lungime;
-- masă totală și, dacă furnizorul permite, masa pe axă;
-- număr de axe;
-- tip camion/remorcă;
-- marfă periculoasă / coduri ADR, dacă se aplică;
-- preferințe: taxe, feribot, drumuri înguste, tuneluri și zone restricționate.
+## Recalculare
 
-Profilul se aplică atât la calculul inițial, cât și la fiecare recalculare și la monitorizarea limitelor comerciale de viteză. Nu acceptăm revenirea implicită la profil CAR.
-
-## 4. Recalculare fără rute paralele
-
-Stări: IDLE → ROUTE_PREVIEW → NAVIGATING → REROUTING → NAVIGATING / ARRIVED / ERROR.
+Stări: IDLE → PREVIEW → NAVIGATING → REROUTING → NAVIGATING / ARRIVED / ERROR.
 
 La abatere:
-1. primește evenimentul de abatere de la navigator;
-2. verifică mai multe actualizări GPS map-matched și acuratețea;
-3. blochează cererile duplicate;
-4. construiește un nou waypoint de plecare din poziția map-matched actuală și direcția de deplasare;
-5. calculează o rută truck către aceeași destinație, păstrând toate restricțiile vehiculului;
-6. invalidează răspunsurile întârziate ale rutelor vechi printr-un request/session ID;
-7. setează noua rută în același navigator și elimină ruta veche;
-8. repornește DynamicRoutingEngine cu noua rută;
-9. anunță vocal recalcularea și noua instrucțiune.
+1. folosește poziția GPS curentă și map matching;
+2. verifică precizia și confirmă abaterea pe mai multe fixuri;
+3. pornește o singură cerere de rutare truck;
+4. atașează un ID generației de rută;
+5. ignoră răspunsurile întârziate ale cererilor vechi;
+6. setează noua geometrie și instrucțiuni în același navigator;
+7. elimină traseul vechi;
+8. reia monitorizarea abaterii și a evenimentelor.
 
-Nu se pornește recalcularea din originea inițială și nu se păstrează simultan două trasee active. Pentru o abatere mică, se poate oferi revenirea la ruta aleasă; pentru abatere semnificativă se recalculează până la destinație din poziția actuală.
+## Limite de viteză
 
-## 5. Limite de viteză
+Surse posibile: OSM `maxspeed:hgv`, apoi `maxspeed` numai ca limită generală dacă nu există una HGV. Valoarea trebuie asociată segmentului activ și țării/contextului legal. Dacă lipsește, afișează NECUNOSCUTĂ. Nu deduce limita camionului din viteza drumului sau dintr-un segment paralel.
 
-Ordinea surselor:
-1. limita comercială pentru camion (CVR/HGV) returnată de motorul de navigație;
-2. limita legală generală pentru segment, numai dacă nu există limită camion separată;
-3. date locale verificate, cu proveniență și dată;
-4. dacă nu există valoare sigură: UNKNOWN.
+Alertele la depășire se declanșează numai cu limită cunoscută și GPS stabil; repetă la fiecare prag suplimentar de 5 km/h, cu anti-spam.
 
-Ecranul afișează permanent:
-- LIMITĂ CAMION: valoare / NECUNOSCUTĂ;
-- VITEZĂ GPS;
-- diferența față de limită.
+## Camere și semne
 
-Alertele se declanșează după toleranță configurabilă și se repetă la fiecare prag suplimentar de 5 km/h, fără spam în aceeași treaptă. Limita se schimbă numai la confirmarea intrării pe noul segment, nu doar pentru că există un drum paralel în apropiere.
+Interoghează date OSM pentru `highway=speed_camera`, semne, semafoare, STOP, give_way și restricții. Anunță camera la 1.500 m și apoi din 500 în 500 m numai dacă poziția și direcția sunt validate. Datele comunitare pot completa, dar sunt etichetate „raportată de șofer”, nu „oficială”.
 
-## 6. Avertizări și audio
+## Trafic Waze-like
 
-Prioritate: pericol/restricție critică → depășire viteză → cameră → manevră → trafic informativ.
+OSM nu oferă în mod implicit viteze de trafic live. Modulul comunitar permite raportări de accidente, poliție, radar raportat, obstacole, lucrări, vehicule oprite și drum închis. Evenimentele au timp de expirare, confirmări, deduplicare și scor de încredere. Traficul inferat din viteze GPS anonimizate necesită consimțământ, volum suficient de șoferi și protecția datelor.
 
-Cameră: avertizare inițială la 1.500 m și actualizare la fiecare 500 m până la trecere, doar când datele furnizorului sau o raportare verificată indică obiectul. Semnele și semafoarele sunt anunțate numai când tipul și poziția au fost furnizate de o sursă validă.
+## Offline
 
-## 7. Offline și pierderea conexiunii
+Pachetele descărcate conțin harta și graful de rutare pentru regiune. Raportările live și traficul sunt indisponibile offline; aplicația indică ultima actualizare și nu afișează evenimente expirate drept actuale.
 
-- navigația continuă cu hărțile și datele offline descărcate;
-- traficul live și raportările comunitare sunt marcate indisponibile/stale;
-- nu se afișează ca actuale date expirate;
-- la reconectare, se sincronizează raportările și se actualizează traficul.
+## Costuri și limite
 
-## 8. Confidențialitate și siguranță
+Software-ul este open-source. Serverele publice gratuite sunt doar pentru dezvoltare și testare, nu pentru aplicația publicată. Pentru producție trebuie self-hosting sau un serviciu care permite explicit volumul de utilizare. Nu folosim tile servers publice OSM ca CDN pentru aplicație.
 
-- colectare minimă de locație;
-- transmitere comunitară doar cu acord explicit;
-- fără publicarea traseului personal sau a istoricului complet;
-- raportările au expirare și mecanism de contestare;
-- aplicația nu încurajează atingerea ecranului în mers.
+## Siguranță
+
+Navigația nu înlocuiește indicatoarele și legislația. Orice restricție critică neverificată este semnalată. Nu promitem că OSM conține fiecare pod, limită, radar sau închidere.
