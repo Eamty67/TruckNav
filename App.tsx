@@ -382,28 +382,31 @@ const [showDrivingTimes, setShowDrivingTimes] = useState(false);
         lastWarningDistancesRef.current.delete(id);
         continue;
       }
+      // Anunțăm din timp și folosim mesaje scurte, ca să poată fi rostite înainte de obiectiv.
       const stages = warning.kind === 'signal'
         ? [
-            {key: '150', limit: 150, prefix: 'În aproximativ 150 de metri. '},
-            {key: '100', limit: 100, prefix: 'În aproximativ 100 de metri. '},
-            {key: '50', limit: 50, prefix: 'În aproximativ 50 de metri. '},
-            {key: '10', limit: 10, prefix: 'Atenție, în aproximativ 10 metri. '},
+            {key: '300', limit: 300, prefix: 'În 300 de metri: '},
+            {key: '150', limit: 150, prefix: 'În 150 de metri: '},
+            {key: '50', limit: 50, prefix: 'În 50 de metri: '},
           ]
-        : [{key: 'once', limit: 150, prefix: 'Atenție, urmează '}];
+        : [{key: '250', limit: 250, prefix: 'În 250 de metri: '}];
       const nextStage = previousDistance === undefined
-        ? (distance <= 150
-            ? warning.kind === 'signal'
-              ? (distance <= 10 ? stages[3] : distance <= 50 ? stages[2] : distance <= 100 ? stages[1] : stages[0])
-              : stages[0]
+        ? (distance <= stages[0].limit
+            ? stages.find(stage => distance <= stage.limit) || stages[stages.length - 1]
             : undefined)
         : stages.find(stage => previousDistance > stage.limit && distance <= stage.limit);
       lastWarningDistancesRef.current.set(id, distance);
       if (!nextStage || announcedWarningsRef.current.has(id + ':' + nextStage.key)) continue;
       announcedWarningsRef.current.add(id + ':' + nextStage.key);
-      const instruction = warning.announcement
-        .replace(/^Atenție, peste aproximativ 100 de metri urmează /i, '')
-        .replace(/^Atenție, peste aproximativ 100 de metri este /i, '')
-        .replace(/^Atenție, peste aproximativ 100 de metri /i, '');
+      let instruction = 'Indicator rutier. Respectați semnalizarea.';
+      if (warning.kind === 'signal') instruction = 'Semafor în față. Reduceți viteza și respectați culoarea.';
+      else if (/STOP/i.test(warning.title)) instruction = 'STOP în față. Opriți complet.';
+      else if (/cedează/i.test(warning.title)) instruction = 'Cedează trecerea în față. Reduceți viteza.';
+      else if (/înălțime/i.test(warning.title)) instruction = warning.title + '. Verificați înălțimea camionului.';
+      else if (/tonaj|greutate/i.test(warning.title)) instruction = warning.title + '. Verificați masa camionului.';
+      else if (/lățime/i.test(warning.title)) instruction = warning.title + '. Verificați lățimea camionului.';
+      else if (/viteză/i.test(warning.title)) instruction = warning.title + '. Reduceți viteza.';
+      else instruction = warning.title + '. Respectați indicatorul.';
       speakNavigation(nextStage.prefix + instruction);
       break;
     }
