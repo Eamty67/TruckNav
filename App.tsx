@@ -859,12 +859,16 @@ const [showDrivingTimes, setShowDrivingTimes] = useState(false);
             const geometry = item.geometry.map((p: any) => ({latitude: Number(p.lat), longitude: Number(p.lon)}))
               .filter((p: Coordinates) => Number.isFinite(p.latitude) && Number.isFinite(p.longitude));
             if (geometry.length) {
+              // Alegem punctul geometriei cel mai apropiat de GPS, apoi îl verificăm
+              // față de traseu. Astfel evităm compararea fiecărui nod al fiecărui drum
+              // cu toate coordonatele unei rute de sute de kilometri.
               let closest = geometry[0];
-              let lateral = Infinity;
+              let gpsDistance = Infinity;
               for (const point of geometry) {
-                const d = distanceToRouteMeters(point, route);
-                if (d < lateral) { lateral = d; closest = point; }
+                const d = distanceMeters(point, currentPosition);
+                if (d < gpsDistance) { gpsDistance = d; closest = point; }
               }
+              const lateral = distanceToRouteMeters(closest, route);
               const progress = routeProgressMeters(closest, route);
               if (lateral <= 65 && progress >= currentProgress - 150 && progress <= currentProgress + 3000) {
                 limits.push({
