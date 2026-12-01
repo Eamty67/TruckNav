@@ -48,7 +48,7 @@ const MAP_HTML = `<!DOCTYPE html>
  const truckSvg='<div id="truck-icon" class="truck-icon"><svg viewBox="0 0 46 78" xmlns="http://www.w3.org/2000/svg" aria-label="Camion orientat înainte"><rect x="9" y="25" width="28" height="48" rx="4" fill="#d9e1e8" stroke="#263746" stroke-width="2"/><rect x="12" y="29" width="22" height="39" rx="2" fill="#f4f7fa" stroke="#71808c" stroke-width="1.2"/><path d="M14 35H32 M14 41H32 M14 47H32 M14 53H32 M14 59H32" stroke="#a8b4bf" stroke-width="1"/><rect x="5" y="31" width="5" height="15" rx="2" fill="#202a33"/><rect x="36" y="31" width="5" height="15" rx="2" fill="#202a33"/><path d="M10 24 Q10 13 16 7 Q23 2 30 7 Q36 13 36 24 L34 29H12Z" fill="#1674c5" stroke="#17364e" stroke-width="2"/><path d="M15 12 Q23 6 31 12 L33 21H13Z" fill="#9edcf4" stroke="#17364e" stroke-width="1.5"/><path d="M13 22H33L35 28H11Z" fill="#0c4e82" stroke="#17364e" stroke-width="1.3"/><rect x="2" y="13" width="7" height="4" rx="1.5" fill="#263746"/><rect x="37" y="13" width="7" height="4" rx="1.5" fill="#263746"/><rect x="13" y="3" width="6" height="3" rx="1" fill="#fff2b0"/><rect x="27" y="3" width="6" height="3" rx="1" fill="#fff2b0"/><rect x="13" y="69" width="7" height="3" rx="1" fill="#e53935"/><rect x="26" y="69" width="7" height="3" rx="1" fill="#e53935"/><path d="M23 1L19 7H27Z" fill="#ffe082" stroke="#263746" stroke-width=".8"/></svg></div>';
  const truckIcon=L.divIcon({className:'',html:truckSvg,iconSize:[46,78],iconAnchor:[23,39]});
  const cameraIcon=L.divIcon({className:'',html:'<div class="camera-dot"></div>',iconSize:[17,17],iconAnchor:[8,8]});
- const warningIcon=(kind)=>L.divIcon({className:'',html:'<div style="font-size:23px;text-shadow:0 1px 3px #fff">'+(kind==='signal'?'🚦':'⚠️')+'</div>',iconSize:[26,26],iconAnchor:[13,13]});
+ const warningIcon=(warning)=>{const title=String(warning.title||'').toLowerCase();const symbol=warning.kind==='signal'?'🚦':(/stop/.test(title)?'🛑':(/acces interzis/.test(title)?'⛔':(/cedează|cedeaza/.test(title)?'🔻':'⚠️'));return L.divIcon({className:'',html:'<div style="font-size:25px;line-height:28px;text-shadow:0 1px 3px #fff,0 0 4px #fff">'+symbol+'</div>',iconSize:[30,30],iconAnchor:[15,15]});};
  const coords=points=>(points||[]).map(p=>[p.latitude,p.longitude]);
  window.TruckNavMap={
   center:function(p){if(p&&Number.isFinite(p.latitude)&&Number.isFinite(p.longitude))map.setView([p.latitude,p.longitude],17,{animate:true});},
@@ -62,7 +62,7 @@ const MAP_HTML = `<!DOCTYPE html>
     destinationMarker=L.marker([end.latitude,end.longitude]).addTo(map).bindPopup('Destinație');
    }else{if(routeOutline){map.removeLayer(routeOutline);routeOutline=null;}if(routeLayer){map.removeLayer(routeLayer);routeLayer=null;}if(destinationMarker){map.removeLayer(destinationMarker);destinationMarker=null;}}
    cameraLayer.clearLayers();(d.speedCameras||[]).forEach(c=>L.marker([c.latitude,c.longitude],{icon:cameraIcon}).addTo(cameraLayer).bindPopup('Cameră radar fixă OSM'+(c.maxspeed?' · '+c.maxspeed:'')));
-   warningLayer.clearLayers();(d.roadWarnings||[]).forEach(w=>L.marker([w.latitude,w.longitude],{icon:warningIcon(w.kind)}).addTo(warningLayer).bindPopup(w.title));
+   warningLayer.clearLayers();(d.roadWarnings||[]).forEach(w=>L.marker([w.latitude,w.longitude],{icon:warningIcon(w)}).addTo(warningLayer).bindPopup('<b>'+(w.kind==='signal'?'SEMAFOR':'INDICATOR RUTIER')+'</b><br>'+String(w.title||'').replace(/[<>&"]/g,' ')));
    if(d.position){const p=[d.position.latitude,d.position.longitude];if(!truckMarker)truckMarker=L.marker(p,{icon:truckIcon,zIndexOffset:1000}).addTo(map);else truckMarker.setLatLng(p);
     let heading=Number(d.gpsHeading);
     if(!(Number(d.gpsSpeedKmh)>2&&Number.isFinite(heading)&&heading>=0)&&d.routeCoords&&d.routeCoords.length>1){
@@ -353,7 +353,7 @@ const [showDrivingTimes, setShowDrivingTimes] = useState(false);
   }, [isDriving, position, routeCoords]);
 
   useEffect(() => {
-    if (!isDriving || !position || routeCoords.length < 2) return;
+    if (!navigation || !position || routeCoords.length < 2) return;
     const now = Date.now();
     const previous = lastRoadDataFetchPositionRef.current;
     const moved = previous ? distanceMeters(previous, position) : Infinity;
@@ -362,7 +362,7 @@ const [showDrivingTimes, setShowDrivingTimes] = useState(false);
     lastRoadDataFetchAtRef.current = now;
     lastRoadDataFetchPositionRef.current = position;
     void refreshRoadIntelligence(position, routeCoords);
-  }, [isDriving, position, routeCoords]);
+  }, [navigation, position, routeCoords]);
   async function speakNavigation(message: string) {
     if (!voiceEnabled) return;
     const voice = NativeModules.DrivingTracking;
@@ -834,11 +834,12 @@ const [showDrivingTimes, setShowDrivingTimes] = useState(false);
     try {
       const lat = currentPosition.latitude.toFixed(5);
       const lon = currentPosition.longitude.toFixed(5);
-      const radius = 2200;
+      const radius = 4500;
       const clauses = [
         `way(around:${radius},${lat},${lon})[highway][maxspeed];`,
         `way(around:${radius},${lat},${lon})[highway][maxspeed:hgv];`,
         `node(around:${radius},${lat},${lon})[highway=traffic_signals];`,
+        `node(around:${radius},${lat},${lon})[crossing=traffic_signals];`,
         `node(around:${radius},${lat},${lon})[traffic_sign];`,
         `node(around:${radius},${lat},${lon})[maxheight];`,
         `node(around:${radius},${lat},${lon})[maxweight];`,
@@ -897,7 +898,7 @@ const [showDrivingTimes, setShowDrivingTimes] = useState(false);
               }
               const lateral = distanceToRouteMeters(closest, route);
               const progress = routeProgressMeters(closest, route);
-              if (lateral <= 65 && progress >= currentProgress - 150 && progress <= currentProgress + 3000) {
+              if (lateral <= 65 && progress >= currentProgress - 150 && progress <= currentProgress + 4500) {
                 limits.push({
                   id: 'way-' + String(item.id), coordinates: geometry, limitKmh,
                   roadName: String(tags.name || tags.ref || (tags.highway ? 'drumul de tip ' + tags.highway : 'drumul curent')),
@@ -914,7 +915,7 @@ const [showDrivingTimes, setShowDrivingTimes] = useState(false);
         const lateral = distanceToRouteMeters(point, route);
         if (lateral > 65) continue;
         const progress = routeProgressMeters(point, route);
-        if (progress < currentProgress - 100 || progress > currentProgress + 2200) continue;
+        if (progress < currentProgress - 100 || progress > currentProgress + 4500) continue;
         const raw = String(tags.traffic_sign || '').toLowerCase();
         const code = raw.replace(/[;,_ ]/g, '');
         const isSignal = tags.highway === 'traffic_signals';
@@ -1378,6 +1379,7 @@ const [showDrivingTimes, setShowDrivingTimes] = useState(false);
               <Text style={styles.speedInfo}>{routeSpeedLimits[0]}</Text>
             )}
             {navigation && <Text style={styles.cameraInfo}>RADARE FIXE OSM: {speedCameras.length} · date comunitare, pot fi incomplete</Text>}
+            {navigation && <Text style={styles.speedInfo}>SEMAFOARE ȘI INDICATOARE IDENTIFICATE: {roadWarnings.length} · pe următorii kilometri de traseu</Text>}
             <View style={styles.actionRow}>
               <TouchableOpacity style={[styles.greenButton, styles.halfButton]} onPress={saveDestination}>
                 <Text style={styles.buttonText}>☆ SALVEAZĂ</Text>
