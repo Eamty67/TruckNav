@@ -250,6 +250,9 @@ export default function App() {
   const lastGpsFixTimestampRef = useRef(0);
   const lastGpsFixRef = useRef<Coordinates | null>(null);
   const lastGpsSpeedRef = useRef(0);
+  const lastRoadDataFetchAtRef = useRef(0);
+  const lastRoadDataFetchPositionRef = useRef<Coordinates | null>(null);
+  const roadDataFetchInFlightRef = useRef(false);
 function sendMapCommand(command: 'center' | 'fit' | 'update', payload: any) {
     mapRef.current?.injectJavaScript(`window.TruckNavMap && window.TruckNavMap.${command}(${JSON.stringify(payload)}); true;`);
   }
@@ -336,6 +339,17 @@ const [showDrivingTimes, setShowDrivingTimes] = useState(false);
     }
   }, [isDriving, position, routeCoords]);
 
+  useEffect(() => {
+    if (!isDriving || !position || routeCoords.length < 2) return;
+    const now = Date.now();
+    const previous = lastRoadDataFetchPositionRef.current;
+    const moved = previous ? distanceMeters(previous, position) : Infinity;
+    if (roadDataFetchInFlightRef.current) return;
+    if (now - lastRoadDataFetchAtRef.current < 12000 && moved < 250) return;
+    lastRoadDataFetchAtRef.current = now;
+    lastRoadDataFetchPositionRef.current = position;
+    void refreshRoadIntelligence(position, routeCoords);
+  }, [isDriving, position, routeCoords]);
   async function speakNavigation(message: string) {
     if (!voiceEnabled) return;
     const voice = NativeModules.DrivingTracking;
@@ -428,10 +442,9 @@ const [showDrivingTimes, setShowDrivingTimes] = useState(false);
         {key: '10', limit: 10, prefix: 'În 10 metri: '},
       ];
       const nextStage = previousDistance === undefined
-        ? (distance <= stages[0].limit
-            ? stages.find(stage => distance <= stage.limit) || stages[stages.length - 1]
-            : undefined)
-        : stages.find(stage => previousDistance > stage.limit && distance <= stage.limit);      lastWarningDistancesRef.current.set(id, distance);
+        ? [...stages].reverse().find(stage => distance <= stage.limit)
+        : stages.find(stage => previousDistance > stage.limit && distance <= stage.limit);
+      lastWarningDistancesRef.current.set(id, distance);
       if (!nextStage || announcedWarningsRef.current.has(id + ':' + nextStage.key)) continue;
       announcedWarningsRef.current.add(id + ':' + nextStage.key);
       let instruction = 'Indicator rutier. Respectați semnalizarea.';
@@ -513,7 +526,7 @@ const [showDrivingTimes, setShowDrivingTimes] = useState(false);
   }, [isDriving, position, rovinietaZones, routeCoords]);
 
   useEffect(() => {
-    if (!isDriving || !position || roadSpeedLimits.length === 0 || routeCoords.length < 2) return;
+    if (!isDriving || !position || routeCoords.length < 1) return;
     const currentProgress = routeProgressMeters(position, routeCoords);
     let nearest: {record: RoadSpeedLimit; distance: number} | null = null;
     for (const record of roadSpeedLimits) {
@@ -804,24 +817,29 @@ const [showDrivingTimes, setShowDrivingTimes] = useState(false);
     }
   }
 
-  async function loadRoadSpeedLimits(points: Coordinates[]) {
-    announcedUpcomingSpeedRef.current.clear();
-    setRoadSpeedLimits([]);
-    setActiveSpeedLimit(null);
-    activeSpeedLimitRef.current = '';
-    lastSpeedAlertBucketRef.current = 0;
-    if (points.length < 2) return;
-    // Acoperire densă a traseului; 45 de coordonate lăsau segmente de kilometri neverificate.
-    const samples = sampleRouteByDistance(points, 300, 500);
-    const clauses = samples.map(point => {
-      const lat = point.latitude.toFixed(5);
-      const lon = point.longitude.toFixed(5);
-      return `way(around:55,${lat},${lon})[highway][maxspeed];
-        way(around:55,${lat},${lon})[highway][maxspeed:hgv];
-        node(around:35,${lat},${lon})[maxspeed];`;
-    }).join('');
-    const query = `[out:json][timeout:50];(${clauses});out tags geom;`;
+  // Waze-style: încărcăm permanent doar informațiile din jurul poziției GPS curente,
+  // nu trimitem mii de căutări pentru fiecare punct al întregii rute către Overpass.
+  async function refreshRoadIntelligence(currentPosition: Coordinates, route: Coordinates[]) {
+    if (route.length < 2 || roadDataFetchInFlightRef.current) return;
+    roadDataFetchInFlightRef.current = true;
     try {
+      const lat = currentPosition.latitude.toFixed(5);
+      const lon = currentPosition.longitude.toFixed(5);
+      const radius = 1500;
+      const clauses = [
+        `way(around:${radius},${lat},${lon})[highway][maxspeed];`,
+        `way(around:${radius},${lat},${lon})[highway][maxspeed:hgv];`,
+        `node(around:${radius},${lat},${lon})[highway=traffic_signals];`,
+        `node(around:${radius},${lat},${lon})[traffic_sign];`,
+        `node(around:${radius},${lat},${lon})[maxheight];`,
+        `node(around:${radius},${lat},${lon})[maxweight];`,
+        `node(around:${radius},${lat},${lon})[maxwidth];`,
+        `node(around:${radius},${lat},${lon})[maxspeed];`,
+        `node(around:${radius},${lat},${lon})[hgv];`,
+        `node(around:${radius},${lat},${lon})[highway=stop];`,
+        `node(around:${radius},${lat},${lon})[highway=give_way];`,
+      ].join('');
+      const query = `[out:json][timeout:25];(${clauses});out tags geom;`;
       const response = await fetch(OVERPASS_URL, {
         method: 'POST',
         headers: {'Content-Type': 'application/x-www-form-urlencoded; charset=UTF-8'},
@@ -829,123 +847,95 @@ const [showDrivingTimes, setShowDrivingTimes] = useState(false);
       });
       if (!response.ok) throw new Error(`Overpass HTTP ${response.status}`);
       const data = await response.json();
-      const records: RoadSpeedLimit[] = (data.elements || []).map((item: any) => {
+      if (!Array.isArray(data?.elements)) throw new Error('Răspuns Overpass invalid.');
+      const currentProgress = routeProgressMeters(currentPosition, route);
+      const warnings: RoadWarning[] = [];
+      const limits: RoadSpeedLimit[] = [];
+      for (const item of data.elements) {
         const tags = item.tags || {};
-        const limitKmh = parseSpeedLimitKmh(tags['maxspeed:hgv']) ?? parseSpeedLimitKmh(tags.maxspeed);
-        const geometry = Array.isArray(item.geometry)
-          ? item.geometry.map((point: any) => ({latitude: Number(point.lat), longitude: Number(point.lon)}))
-              .filter((point: Coordinates) => Number.isFinite(point.latitude) && Number.isFinite(point.longitude))
-          : [{latitude: Number(item.lat), longitude: Number(item.lon)}]
-              .filter((point: Coordinates) => Number.isFinite(point.latitude) && Number.isFinite(point.longitude));
-        if (limitKmh === null || geometry.length === 0) return null;
-        const roadName = String(tags.name || tags.ref || (tags.highway ? 'drumul de tip ' + tags.highway : 'drumul curent'));
-        // Păstrăm geometria completă pentru potrivirea corectă cu poziția camionului.
-        return {
-          id: String(item.type || 'way') + '-' + String(item.id),
-          coordinates: geometry,
-          limitKmh,
-          roadName,
-          roadType: String(tags.highway || 'unknown'),
-          source: tags['maxspeed:hgv'] ? 'maxspeed:hgv' : 'maxspeed',
-        };
-      }).filter((item: RoadSpeedLimit | null): item is RoadSpeedLimit => item !== null);
-      const unique = Array.from(new Map(records.map(item => [item.id, item])).values());
-      setRoadSpeedLimits(unique);
-      setRouteSpeedLimits(unique.length
-        ? [unique.length + ' segmente cu limite de viteză identificate din OpenStreetMap']
-        : ['Limitele de viteză nu sunt disponibile în datele hărții pentru acest traseu']);
-    } catch (error) {
-      console.log('Limite de viteză OSM indisponibile:', error);
-      setRoadSpeedLimits([]);
-      setRouteSpeedLimits(['Limitele de viteză nu au putut fi descărcate']);
-    }
-  }
-
-  async function loadRoadWarnings(points: Coordinates[]) {
-    setRoadWarnings([]);
-    announcedWarningsRef.current.clear();
-    passedWarningsRef.current.clear();
-    lastWarningDistancesRef.current.clear();
-    if (points.length < 2) return;
-    // Căutăm indicatoare și semafoare pe toată lungimea traseului, la intervale reale de 180 m.
-    const samples = sampleRouteByDistance(points, 180, 700);
-    const clauses = samples.map(point => {
-      const lat = point.latitude.toFixed(5);
-      const lon = point.longitude.toFixed(5);
-      return `node(around:65,${lat},${lon})[highway=traffic_signals];
-        node(around:65,${lat},${lon})[traffic_sign];
-        node(around:65,${lat},${lon})[maxheight];
-        node(around:65,${lat},${lon})[maxweight];
-        node(around:65,${lat},${lon})[maxwidth];
-        node(around:65,${lat},${lon})[hgv];
-        node(around:65,${lat},${lon})[maxspeed];
-        node(around:65,${lat},${lon})[highway=stop];
-        node(around:65,${lat},${lon})[highway=give_way];`;
-    }).join('');
-    const query = `[out:json][timeout:50];(${clauses});out body;`;
-    try {
-      const response = await fetch(OVERPASS_URL, {
-        method: 'POST',
-        headers: {'Content-Type': 'application/x-www-form-urlencoded; charset=UTF-8'},
-        body: `data=${encodeURIComponent(query)}`,
-      });
-      if (!response.ok) throw new Error(`Overpass HTTP ${response.status}`);
-      const data = await response.json();
-      const warnings: RoadWarning[] = (data.elements || []).map((item: any) => {
-        const tags = item.tags || {};
+        if (item.type === 'way' && Array.isArray(item.geometry)) {
+          const limitKmh = parseSpeedLimitKmh(tags['maxspeed:hgv']) ?? parseSpeedLimitKmh(tags.maxspeed);
+          if (limitKmh !== null) {
+            const geometry = item.geometry.map((p: any) => ({latitude: Number(p.lat), longitude: Number(p.lon)}))
+              .filter((p: Coordinates) => Number.isFinite(p.latitude) && Number.isFinite(p.longitude));
+            if (geometry.length) {
+              let closest = geometry[0];
+              let lateral = Infinity;
+              for (const point of geometry) {
+                const d = distanceToRouteMeters(point, route);
+                if (d < lateral) { lateral = d; closest = point; }
+              }
+              const progress = routeProgressMeters(closest, route);
+              if (lateral <= 65 && progress >= currentProgress - 150 && progress <= currentProgress + 3000) {
+                limits.push({
+                  id: 'way-' + String(item.id), coordinates: geometry, limitKmh,
+                  roadName: String(tags.name || tags.ref || (tags.highway ? 'drumul de tip ' + tags.highway : 'drumul curent')),
+                  roadType: String(tags.highway || 'unknown'),
+                  source: tags['maxspeed:hgv'] ? 'maxspeed:hgv' : 'maxspeed',
+                });
+              }
+            }
+          }
+          continue;
+        }
+        const point = {latitude: Number(item.lat), longitude: Number(item.lon)};
+        if (!Number.isFinite(point.latitude) || !Number.isFinite(point.longitude)) continue;
+        const lateral = distanceToRouteMeters(point, route);
+        if (lateral > 65) continue;
+        const progress = routeProgressMeters(point, route);
+        if (progress < currentProgress - 100 || progress > currentProgress + 2200) continue;
         const raw = String(tags.traffic_sign || '').toLowerCase();
         const code = raw.replace(/[;,_ ]/g, '');
         const isSignal = tags.highway === 'traffic_signals';
         let title = 'Indicator rutier';
-        let announcement = 'Atenție, peste aproximativ 100 de metri urmează un indicator rutier. Reduceți viteza și respectați semnalizarea.';
+        let announcement = 'Atenție, urmează un indicator rutier. Reduceți viteza și respectați semnalizarea.';
         if (isSignal) {
           title = 'Semafor';
-          announcement = 'Atenție, peste aproximativ 100 de metri urmează un semafor. Reduceți viteza și respectați culoarea semaforului.';
+          announcement = 'Atenție, semafor în față. Reduceți viteza și respectați culoarea semaforului.';
         } else if (/giveway|yield|205|cedeazatre/.test(code) || tags.highway === 'give_way') {
           title = 'Cedează trecerea';
-          announcement = 'Atenție, peste aproximativ 100 de metri urmează indicatorul Cedează trecerea. Reduceți viteza și acordați prioritate vehiculelor de pe drumul prioritar. Opriți dacă este necesar.';
+          announcement = 'Atenție, indicator Cedează trecerea. Reduceți viteza și acordați prioritate.';
         } else if (/stop|206|oprire/.test(code) || tags.highway === 'stop') {
-          title = 'STOP · Oprire';
-          announcement = 'Atenție, peste aproximativ 100 de metri urmează indicatorul STOP. Opriți complet camionul la marcaj sau înainte de intersecție, asigurați-vă și acordați prioritate.';
+          title = 'STOP';
+          announcement = 'Atenție, indicator STOP. Opriți complet camionul și acordați prioritate.';
         } else if (/noentry|do_not_enter|interzis/.test(code)) {
           title = 'Acces interzis';
-          announcement = 'Atenție, peste aproximativ 100 de metri urmează indicatorul Acces interzis. Nu intrați pe acel drum.';
+          announcement = 'Atenție, indicator Acces interzis. Nu intrați pe acel drum.';
         } else if (tags.maxheight) {
           title = 'Limitare de înălțime ' + tags.maxheight;
-          announcement = 'Atenție, peste aproximativ 100 de metri este o limitare de înălțime de ' + tags.maxheight + '. Verificați înălțimea camionului înainte de a continua.';
+          announcement = 'Atenție, limitare de înălțime ' + tags.maxheight + '. Verificați înălțimea camionului.';
         } else if (tags.maxweight) {
           title = 'Limitare de tonaj ' + tags.maxweight;
-          announcement = 'Atenție, peste aproximativ 100 de metri este o limitare de greutate de ' + tags.maxweight + ' tone. Verificați masa camionului.';
+          announcement = 'Atenție, limitare de greutate ' + tags.maxweight + '. Verificați masa camionului.';
         } else if (tags.maxwidth) {
           title = 'Limitare de lățime ' + tags.maxwidth;
-          announcement = 'Atenție, peste aproximativ 100 de metri este o limitare de lățime de ' + tags.maxwidth + ' metri. Verificați lățimea camionului.';
+          announcement = 'Atenție, limitare de lățime ' + tags.maxwidth + '. Verificați lățimea camionului.';
         } else if (tags.maxspeed) {
           title = 'Limitare de viteză ' + tags.maxspeed;
-          announcement = 'Atenție, peste aproximativ 100 de metri urmează limitarea de viteză ' + tags.maxspeed + '. Reduceți viteza la limita indicată.';
+          announcement = 'Atenție, urmează limitarea de viteză ' + tags.maxspeed + '. Reduceți viteza.';
         } else if (tags.hgv === 'no') {
           title = 'Acces interzis camioanelor';
-          announcement = 'Atenție, peste aproximativ 100 de metri urmează un indicator de acces interzis camioanelor. Nu continuați pe acel drum.';
+          announcement = 'Atenție, acces interzis camioanelor. Nu continuați pe acel drum.';
         } else if (tags.traffic_sign) {
           title = 'Indicator ' + String(tags.traffic_sign).replace(/[_;]/g, ' ');
-          announcement = 'Atenție, peste aproximativ 100 de metri urmează indicatorul ' + title + '. Reduceți viteza și respectați semnalizarea.';
+          announcement = 'Atenție, urmează indicatorul ' + title + '. Respectați semnalizarea.';
+        } else {
+          continue;
         }
-        return {
-          id: String(item.id),
-          latitude: Number(item.lat),
-          longitude: Number(item.lon),
-          kind: isSignal ? 'signal' as const : 'sign' as const,
-          title,
-          announcement,
-        };
-      }).filter((item: RoadWarning) => Number.isFinite(item.latitude) && Number.isFinite(item.longitude));
-      const unique = Array.from(new Map(warnings.map(item => [item.id, item])).values());
-      setRoadWarnings(unique);
+        warnings.push({id: String(item.id), latitude: point.latitude, longitude: point.longitude, kind: isSignal ? 'signal' : 'sign', title, announcement});
+      }
+      setRoadWarnings(Array.from(new Map(warnings.map(item => [item.id, item])).values()));
+      setRoadSpeedLimits(Array.from(new Map(limits.map(item => [item.id, item])).values()));
+      setRouteSpeedLimits(limits.length
+        ? [limits.length + ' segmente cu limite de viteză identificate în apropierea traseului']
+        : ['Limitele de viteză nu sunt disponibile în datele hărții pentru acest sector']);
     } catch (error) {
-      console.log('Indicatoare și semafoare OSM indisponibile:', error);
-      setRoadWarnings([]);
+      // Păstrăm ultima informație validă; o eroare temporară nu dezactivează avertizările deja încărcate.
+      console.log('Date rutiere locale indisponibile:', error);
+    } finally {
+      roadDataFetchInFlightRef.current = false;
     }
   }
-
   async function calculateRoute(targetOverride?: Coordinates | null, preferredRouteIndex: number = 0) {
     Keyboard.dismiss();
     const routeOrigin = isDriving ? (lastGpsFixRef.current || position) : position;
@@ -1042,8 +1032,10 @@ const [showDrivingTimes, setShowDrivingTimes] = useState(false);
       setNavigation(true);
       loadSpeedCameras(chosen.coords);
       loadRovinietaZones(chosen.coords);
-      loadRoadWarnings(chosen.coords);
-      void loadRoadSpeedLimits(chosen.coords);
+      setRoadWarnings([]);
+      setRoadSpeedLimits([]);
+      lastRoadDataFetchAtRef.current = 0;
+      lastRoadDataFetchPositionRef.current = null;
       requestAnimationFrame(() => {
         if (isDriving && position) sendMapCommand('center', position);
         else sendMapCommand('fit', chosen.coords);
@@ -1096,8 +1088,10 @@ const [showDrivingTimes, setShowDrivingTimes] = useState(false);
     lastWarningDistancesRef.current.clear();
     loadSpeedCameras(option.coords);
     loadRovinietaZones(option.coords);
-    loadRoadWarnings(option.coords);
-    void loadRoadSpeedLimits(option.coords);
+    setRoadWarnings([]);
+    setRoadSpeedLimits([]);
+    lastRoadDataFetchAtRef.current = 0;
+    lastRoadDataFetchPositionRef.current = null;
     requestAnimationFrame(() => sendMapCommand('fit', option.coords));
     if (isDriving) speakNavigation('A fost selectat ' + option.label + '.');
   }
@@ -1115,6 +1109,8 @@ const [showDrivingTimes, setShowDrivingTimes] = useState(false);
     announcedStepRef.current = -1;
     offRouteCountRef.current = 0;
     lastRouteRecalcRef.current = 0;
+    lastRoadDataFetchAtRef.current = 0;
+    lastRoadDataFetchPositionRef.current = null;
     setIsDriving(true);
     setNavigation(true);
     requestAnimationFrame(() => {
