@@ -655,8 +655,24 @@ const [showDrivingTimes, setShowDrivingTimes] = useState(false);
     if (Number.isFinite(accuracy) && accuracy > 100) return;
 
     const coords = {latitude, longitude};
-    const speed = Number(location.coords.speed);
-    const speedKmh = Number.isFinite(speed) && speed >= 0 ? Math.min(160, speed * 3.6) : 0;
+    const rawSpeed = location?.coords?.speed;
+    const reportedSpeed = rawSpeed === null || rawSpeed === undefined ? NaN : Number(rawSpeed);
+    let speedKmh: number;
+    if (Number.isFinite(reportedSpeed) && reportedSpeed >= 0) {
+      speedKmh = Math.min(160, reportedSpeed * 3.6);
+    } else if (lastGpsFixRef.current && lastGpsFixTimestampRef.current > 0) {
+      // Unele telefoane nu furnizează coords.speed. Calculăm viteza din două poziții GPS valide.
+      const elapsedSeconds = (fixTimestamp - lastGpsFixTimestampRef.current) / 1000;
+      const travelledMeters = distanceMeters(lastGpsFixRef.current, coords);
+      const calculated = elapsedSeconds >= 0.8 && elapsedSeconds <= 10
+        ? (travelledMeters / elapsedSeconds) * 3.6
+        : NaN;
+      speedKmh = Number.isFinite(calculated) && calculated >= 3 && calculated <= 160
+        ? calculated
+        : (calculated >= 0 && calculated < 3 ? 0 : lastGpsSpeedRef.current);
+    } else {
+      speedKmh = lastGpsSpeedRef.current;
+    }
     lastGpsFixTimestampRef.current = fixTimestamp;
     lastGpsFixRef.current = coords;
     lastGpsSpeedRef.current = speedKmh;
@@ -1310,7 +1326,7 @@ const [showDrivingTimes, setShowDrivingTimes] = useState(false);
               <Text style={styles.navigationArrow}>{navigationArrow(routeSteps[activeStepIndex]?.instruction || routeInstructions[0] || '')}</Text>
               <Text style={styles.navigationInstruction} numberOfLines={2}>{routeSteps[activeStepIndex]?.instruction || routeInstructions[0] || 'Urmează traseul albastru'}</Text>
             </View>
-            {activeSpeedLimit && <Text style={{color:'#ffe08a',fontSize:13,fontWeight:'bold',marginTop:4}}>LIMITĂ {activeSpeedLimit.limitKmh} km/h · VITEZĂ {Math.round(gpsSpeedKmh || 0)} km/h</Text>}
+
             <View style={styles.navigationBottomRow}>
               <Text style={styles.navigationMeta}>{routeSummary} · GPS</Text>
               <TouchableOpacity style={[styles.soundToggleCompact, voiceEnabled ? styles.soundOn : styles.soundOff]} onPress={toggleVoice}>
@@ -1323,6 +1339,19 @@ const [showDrivingTimes, setShowDrivingTimes] = useState(false);
             {routeOptions.length > 1 && <ScrollView horizontal showsHorizontalScrollIndicator={false} style={styles.routeChoicesCompact}>{routeOptions.map((option,index)=><TouchableOpacity key={option.id} onPress={()=>selectRoute(index)} style={[styles.routeChoiceCompact,{backgroundColor:selectedRouteIndex===index?'#16864A':'#34495e'}]}><Text style={styles.buttonText}>{index + 1}</Text></TouchableOpacity>)}</ScrollView>}
           </View>}
 
+          {isDriving && <View style={styles.speedPanel}>
+            <View style={styles.speedPanelCell}>
+              <Text style={styles.speedPanelLabel}>LIMITĂ</Text>
+              <Text style={styles.speedPanelLimit}>{activeSpeedLimit ? activeSpeedLimit.limitKmh : '—'}</Text>
+              <Text style={styles.speedPanelUnit}>km/h</Text>
+            </View>
+            <View style={styles.speedPanelDivider} />
+            <View style={styles.speedPanelCell}>
+              <Text style={styles.speedPanelLabel}>VITEZA CAMIONULUI</Text>
+              <Text style={[styles.speedPanelCurrent, activeSpeedLimit && (gpsSpeedKmh || 0) >= activeSpeedLimit.limitKmh + 5 ? styles.speedPanelOver : null]}>{gpsTimestamp && Date.now() - gpsTimestamp < 5000 ? Math.round(gpsSpeedKmh || 0) : '—'}</Text>
+              <Text style={styles.speedPanelUnit}>km/h GPS</Text>
+            </View>
+          </View>}
           {isDriving && <TouchableOpacity style={styles.stopTripButton} onPress={stopNavigation}>
             <Text style={styles.buttonText}>OPREȘTE CURSA</Text>
           </TouchableOpacity>}
@@ -1387,6 +1416,14 @@ const styles = StyleSheet.create({
   gpsButtonContainer: {position: 'absolute', right: 14, top: 125},
   gpsButtonDriving: {top: 18},
   navigationTop: {position: 'absolute', top: 7, left: 7, width: 230, maxWidth: '70%', backgroundColor: 'rgba(20,43,64,0.92)', padding: 5, borderRadius: 8, elevation: 8},
+  speedPanel: {position: 'absolute', top: 72, right: 10, width: 116, backgroundColor: 'rgba(12,25,36,0.94)', borderColor: '#ffffff', borderWidth: 1, borderRadius: 12, paddingVertical: 8, paddingHorizontal: 7, elevation: 9, alignItems: 'center'},
+  speedPanelCell: {alignItems: 'center', width: '100%'} ,
+  speedPanelLabel: {color: '#dce8f1', fontSize: 10, fontWeight: 'bold', textAlign: 'center'},
+  speedPanelLimit: {color: '#ffffff', fontSize: 31, fontWeight: 'bold', lineHeight: 36},
+  speedPanelCurrent: {color: '#43e28a', fontSize: 31, fontWeight: 'bold', lineHeight: 36},
+  speedPanelOver: {color: '#ff4242'},
+  speedPanelUnit: {color: '#c4d2dd', fontSize: 10},
+  speedPanelDivider: {height: 1, backgroundColor: '#637787', width: '85%', marginVertical: 6},
   navigationDirection: {flexDirection: 'row', alignItems: 'center', minHeight: 36, gap: 6},
   navigationArrow: {color: '#fff', backgroundColor: '#1674C5', borderRadius: 7, overflow: 'hidden', width: 36, height: 36, textAlign: 'center', textAlignVertical: 'center', fontSize: 25, fontWeight: 'bold'},
   navigationInstruction: {color: '#fff', flex: 1, fontSize: 12, fontWeight: 'bold', lineHeight: 15},
