@@ -9,7 +9,6 @@ import android.net.Uri
 import java.io.File
 import android.speech.tts.TextToSpeech
 import android.speech.tts.UtteranceProgressListener
-import android.media.AudioAttributes
 import java.util.Locale
 import com.facebook.react.bridge.ActivityEventListener
 import com.facebook.react.ReactPackage
@@ -58,14 +57,6 @@ class DrivingTrackingModule(private val context: ReactApplicationContext) : Reac
           return@TextToSpeech
         }
         engine.setSpeechRate(1.12f)
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP) {
-          engine.setAudioAttributes(
-            AudioAttributes.Builder()
-              .setUsage(AudioAttributes.USAGE_ASSISTANCE_NAVIGATION_GUIDANCE)
-              .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
-              .build()
-          )
-        }
         speechReady = true
         speechInitError = null
         while (true) {
