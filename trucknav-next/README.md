@@ -1,6 +1,6 @@
 # TruckNav Next — Waze gratuit pentru camioane
 
-Proiect separat de aplicația existentă, pe ramura `trucknav-next-here`. Aplicația veche de pe `main` nu este modificată.
+Proiect separat de aplicația existentă, pe ramura `trucknav-next-free`. Aplicația veche de pe `main` nu este modificată.
 
 ## Decizie tehnică: fără abonamente comerciale
 
@@ -30,6 +30,7 @@ OSM este o hartă colaborativă. Rutarea truck verifică restricțiile existente
 
 - `docs/ARCHITECTURE.md` — arhitectura open-source;
 - `docs/FEATURE_MATRIX.md` — ce poate și ce nu poate garanta;
+- `docs/FREE_STACK_SETUP.md` — instalare și infrastructură gratuită/self-hosted;
 - `docs/RELEASE_GATES.md` — teste înainte de utilizare;
 - `config/truck-profile.example.json` — profil demonstrativ;
 - `docs/FREE_STACK_SETUP.md` — instalare și infrastructură gratuită/self-hosted.
