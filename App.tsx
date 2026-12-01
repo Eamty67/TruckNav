@@ -80,6 +80,24 @@ const MAP_HTML = `<!DOCTYPE html>
 
 
 // Decode Valhalla polyline6 geometry.
+function encodePolyline6(points: Coordinates[]): string {
+  let lastLatitude = 0;
+  let lastLongitude = 0;
+  let output = '';
+  const encodeValue = (value: number) => {
+    let encoded = value < 0 ? ~(value << 1) : (value << 1);
+    while (encoded >= 0x20) { output += String.fromCharCode((0x20 | (encoded & 0x1f)) + 63); encoded >>= 5; }
+    output += String.fromCharCode(encoded + 63);
+  };
+  for (const point of points) {
+    const latitude = Math.round(point.latitude * 1000000);
+    const longitude = Math.round(point.longitude * 1000000);
+    encodeValue(latitude - lastLatitude); encodeValue(longitude - lastLongitude);
+    lastLatitude = latitude; lastLongitude = longitude;
+  }
+  return output;
+}
+
 function decodePolyline6(encoded: string): Coordinates[] {
   const points: Coordinates[] = [];
   let index = 0, latitude = 0, longitude = 0;
@@ -243,6 +261,7 @@ export default function App() {
   const announcedStepRef = useRef<number>(-1);
     const destinationCoordsRef = useRef<Coordinates | null>(null);
   const offRouteCountRef = useRef(0);
+  const lastGpsAccuracyRef = useRef(100);
   const lastRouteRecalcRef = useRef(0);
   const routeRequestRef = useRef(false);
   const pendingRouteRecalcRef = useRef(false);
@@ -320,17 +339,16 @@ const [showDrivingTimes, setShowDrivingTimes] = useState(false);
   useEffect(() => {
     if (!isDriving || !position || routeCoords.length < 2 || !destinationCoordsRef.current) return;
     const latestPosition = lastGpsFixRef.current || position;
+    if (Date.now() - lastGpsFixTimestampRef.current > 10000 || lastGpsAccuracyRef.current > 45) return;
     const nearestDistance = distanceToRouteMeters(latestPosition, routeCoords);
-    if (nearestDistance > 70) offRouteCountRef.current += 1;
+    if (nearestDistance > 45) offRouteCountRef.current += 1;
     else offRouteCountRef.current = 0;
-    if (offRouteCountRef.current >= 2 && Date.now() - lastRouteRecalcRef.current >= 8000) {
+    if (offRouteCountRef.current >= 3 && Date.now() - lastRouteRecalcRef.current >= 6000) {
       offRouteCountRef.current = 0;
       lastRouteRecalcRef.current = Date.now();
-      if (routeRequestRef.current) {
-        pendingRouteRecalcRef.current = true;
-      } else {
-        void calculateRoute(destinationCoordsRef.current);
-      }
+      const rerouteOrigin = latestPosition;
+      if (routeRequestRef.current) pendingRouteRecalcRef.current = true;
+      else void calculateRoute(destinationCoordsRef.current, 0, rerouteOrigin);
     }
   }, [isDriving, position, routeCoords]);
 
@@ -642,6 +660,7 @@ const [showDrivingTimes, setShowDrivingTimes] = useState(false);
       speedKmh = lastGpsSpeedRef.current;
     }
     lastGpsFixTimestampRef.current = fixTimestamp;
+    lastGpsAccuracyRef.current = Number.isFinite(accuracy) ? accuracy : 100;
     lastGpsFixRef.current = coords;
     lastGpsSpeedRef.current = speedKmh;
     setPosition(coords);
@@ -752,6 +771,60 @@ const [showDrivingTimes, setShowDrivingTimes] = useState(false);
     }
   }
 
+
+  // Limite publicate pe segmentele rutei, inclusiv limita HGV când există în date.
+  // Nu folosim viteza estimată a drumului ca și cum ar fi limită legală.
+  async function loadValhallaSpeedLimits(route: Coordinates[]) {
+    if (route.length < 2) return;
+    try {
+      const response = await fetch('https://valhalla1.openstreetmap.de/trace_attributes', {
+        method: 'POST',
+        headers: {'Content-Type': 'application/json', 'Accept': 'application/json'},
+        body: JSON.stringify({
+          encoded_polyline: encodePolyline6(route),
+          costing: 'auto',
+          shape_match: 'edge_walk',
+          units: 'kilometers',
+          filters: {action: 'include', attributes: ['shape', 'edge.names', 'edge.road_class',
+            'edge.begin_shape_index', 'edge.end_shape_index', 'edge.speed_limit',
+            'edge.truck_speed', 'edge.way_id']},
+        }),
+      });
+      if (!response.ok) throw new Error('Valhalla trace_attributes HTTP ' + response.status);
+      const data = await response.json();
+      const shape = typeof data.shape === 'string' ? decodePolyline6(data.shape) : route;
+      if (!Array.isArray(data.edges) || !shape.length) return;
+      const limits: RoadSpeedLimit[] = [];
+      data.edges.forEach((edge: any, index: number) => {
+        const truckLimit = parseSpeedLimitKmh(edge.truck_speed);
+        const roadLimit = parseSpeedLimitKmh(edge.speed_limit);
+        const limitKmh = truckLimit ?? roadLimit;
+        if (limitKmh === null) return;
+        const start = Math.max(0, Math.min(shape.length - 1, Number(edge.begin_shape_index ?? 0)));
+        const end = Math.max(start, Math.min(shape.length - 1, Number(edge.end_shape_index ?? start)));
+        const geometry = shape.slice(start, end + 1);
+        if (!geometry.length) return;
+        limits.push({
+          id: 'valhalla-' + String(edge.way_id ?? index) + '-' + start + '-' + limitKmh,
+          coordinates: geometry,
+          limitKmh,
+          roadName: Array.isArray(edge.names) && edge.names.length ? String(edge.names[0]) : String(edge.road_class || 'drumul curent'),
+          roadType: String(edge.road_class || 'unknown'),
+          source: truckLimit !== null ? 'truck_speed' : 'speed_limit',
+        });
+      });
+      if (limits.length) {
+        setRoadSpeedLimits(previous => {
+          const merged = new Map(previous.map(item => [item.id, item]));
+          for (const item of limits) merged.set(item.id, item);
+          return Array.from(merged.values());
+        });
+        setRouteSpeedLimits([limits.length + ' segmente cu limite publicate identificate de Valhalla']);
+      }
+    } catch (error) {
+      console.log('Limite de viteză Valhalla indisponibile:', error);
+    }
+  }
 
   // Waze-style: încărcăm permanent doar informațiile din jurul poziției GPS curente,
   // nu trimitem mii de căutări pentru fiecare punct al întregii rute către Overpass.
@@ -883,7 +956,11 @@ const [showDrivingTimes, setShowDrivingTimes] = useState(false);
         warnings.push({id: String(item.id), latitude: point.latitude, longitude: point.longitude, kind: isSignal ? 'signal' : 'sign', title, announcement});
       }
       setRoadWarnings(Array.from(new Map(warnings.map(item => [item.id, item])).values()));
-      setRoadSpeedLimits(Array.from(new Map(limits.map(item => [item.id, item])).values()));
+      setRoadSpeedLimits(previous => {
+        const merged = new Map(previous.map(item => [item.id, item]));
+        for (const item of limits) merged.set(item.id, item);
+        return Array.from(merged.values());
+      });
       setRouteSpeedLimits(limits.length
         ? [limits.length + ' segmente cu limite de viteză identificate în apropierea traseului']
         : ['Limitele de viteză nu sunt disponibile în datele hărții pentru acest sector']);
@@ -894,9 +971,9 @@ const [showDrivingTimes, setShowDrivingTimes] = useState(false);
       roadDataFetchInFlightRef.current = false;
     }
   }
-  async function calculateRoute(targetOverride?: Coordinates | null, preferredRouteIndex: number = 0) {
+  async function calculateRoute(targetOverride?: Coordinates | null, preferredRouteIndex: number = 0, forcedOrigin?: Coordinates | null) {
     Keyboard.dismiss();
-    const routeOrigin = isDriving ? (lastGpsFixRef.current || position) : position;
+    const routeOrigin = forcedOrigin || (isDriving ? (lastGpsFixRef.current || position) : position);
     if (!routeOrigin) {
       Alert.alert('GPS', 'Aștept poziția GPS. Verifică localizarea telefonului.');
       return;
@@ -910,7 +987,7 @@ const [showDrivingTimes, setShowDrivingTimes] = useState(false);
     setLoading(true);
     try {
       const target = targetOverride || await geocodeDestination(destination.trim());
-      const latestOrigin = isDriving ? (lastGpsFixRef.current || routeOrigin) : routeOrigin;
+      const latestOrigin = forcedOrigin || (isDriving ? (lastGpsFixRef.current || routeOrigin) : routeOrigin);
       const originLat = Number(latestOrigin.latitude);
       const originLon = Number(latestOrigin.longitude);
       const targetLat = Number(target.latitude);
@@ -989,12 +1066,13 @@ const [showDrivingTimes, setShowDrivingTimes] = useState(false);
       if (targetOverride && isDriving) speakNavigation('Traseul a fost recalculat. Continuăm navigarea.');
       setNavigation(true);
       loadSpeedCameras(chosen.coords);
+      void loadValhallaSpeedLimits(chosen.coords);
       setRoadWarnings([]);
       setRoadSpeedLimits([]);
       lastRoadDataFetchAtRef.current = 0;
       lastRoadDataFetchPositionRef.current = null;
       requestAnimationFrame(() => {
-        if (isDriving && position) sendMapCommand('center', position);
+        if (isDriving && (lastGpsFixRef.current || position)) sendMapCommand('center', lastGpsFixRef.current || position);
         else sendMapCommand('fit', chosen.coords);
       });
     } catch (error: any) {
@@ -1007,7 +1085,7 @@ const [showDrivingTimes, setShowDrivingTimes] = useState(false);
         lastRouteRecalcRef.current = Date.now();
         setTimeout(() => {
           if (!routeRequestRef.current && destinationCoordsRef.current) {
-            void calculateRoute(destinationCoordsRef.current);
+            void calculateRoute(destinationCoordsRef.current, 0, lastGpsFixRef.current || position);
           } else {
             pendingRouteRecalcRef.current = true;
           }
@@ -1030,7 +1108,7 @@ const [showDrivingTimes, setShowDrivingTimes] = useState(false);
         pendingRouteRecalcRef.current = true;
         return;
       }
-      void calculateRoute(destinationCoordsRef.current, index);
+      void calculateRoute(destinationCoordsRef.current, index, lastGpsFixRef.current || position);
       return;
     }
     setSelectedRouteIndex(index);
