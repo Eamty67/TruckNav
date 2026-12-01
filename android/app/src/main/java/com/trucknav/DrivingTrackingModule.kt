@@ -123,7 +123,7 @@ class DrivingTrackingModule(private val context: ReactApplicationContext) : Reac
   private fun speakNow(engine: TextToSpeech, text: String, promise: Promise) {
     try {
       // Navigația trebuie să rostească imediat instrucțiunea nouă, fără coadă întârziată.
-      val result = engine.speak(text, TextToSpeech.QUEUE_FLUSH, null, "trucknav-${System.currentTimeMillis()}")
+      val result = engine.speak(text, TextToSpeech.QUEUE_ADD, null, "trucknav-${System.currentTimeMillis()}")
       if (result == TextToSpeech.SUCCESS) promise.resolve(true)
       else promise.reject("TTS_SPEAK", "Telefonul nu a putut reda instrucțiunea vocală.")
     } catch (e: Exception) {
