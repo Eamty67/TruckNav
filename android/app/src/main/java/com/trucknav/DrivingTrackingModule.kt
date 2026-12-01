@@ -8,6 +8,8 @@ import android.app.Activity
 import android.net.Uri
 import java.io.File
 import android.speech.tts.TextToSpeech
+import android.speech.tts.UtteranceProgressListener
+import android.media.AudioAttributes
 import java.util.Locale
 import com.facebook.react.bridge.ActivityEventListener
 import com.facebook.react.ReactPackage
@@ -23,18 +25,60 @@ class DrivingTrackingModule(private val context: ReactApplicationContext) : Reac
   private val pickerRequestCode = 7103
   @Volatile private var speechEngine: TextToSpeech? = null
   @Volatile private var speechReady = false
+  @Volatile private var speechInitError: String? = null
+  private val pendingSpeech = java.util.concurrent.ConcurrentLinkedQueue<Pair<String, Promise>>()
 
   init {
     context.addActivityEventListener(this)
     speechEngine = TextToSpeech(context) { status ->
-      speechReady = status == TextToSpeech.SUCCESS
-      if (speechReady) {
-        val engine = speechEngine
-        val result = engine?.setLanguage(Locale("ro", "RO"))
-        if (result == TextToSpeech.LANG_MISSING_DATA || result == TextToSpeech.LANG_NOT_SUPPORTED) {
-          engine?.setLanguage(Locale("ro"))
+      val engine = speechEngine
+      if (status != TextToSpeech.SUCCESS || engine == null) {
+        speechReady = false
+        speechInitError = "Motorul vocal Android nu a putut porni. Verifică Serviciul de vorbire Google și datele vocale românești."
+        while (true) {
+          val item = pendingSpeech.poll() ?: break
+          item.second.reject("TTS_INIT", speechInitError)
         }
-        engine?.setSpeechRate(0.96f)
+        return@TextToSpeech
+      }
+      try {
+        var languageResult = engine.setLanguage(Locale("ro", "RO"))
+        if (languageResult == TextToSpeech.LANG_MISSING_DATA ||
+            languageResult == TextToSpeech.LANG_NOT_SUPPORTED) {
+          languageResult = engine.setLanguage(Locale("ro"))
+        }
+        if (languageResult == TextToSpeech.LANG_MISSING_DATA ||
+            languageResult == TextToSpeech.LANG_NOT_SUPPORTED) {
+          speechReady = false
+          speechInitError = "Vocea română nu este instalată. Instalează datele pentru limba română în setările Text-to-speech ale telefonului."
+          while (true) {
+            val item = pendingSpeech.poll() ?: break
+            item.second.reject("TTS_LANGUAGE", speechInitError)
+          }
+          return@TextToSpeech
+        }
+        engine.setSpeechRate(0.96f)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP) {
+          engine.setAudioAttributes(
+            AudioAttributes.Builder()
+              .setUsage(AudioAttributes.USAGE_ASSISTANCE_NAVIGATION_GUIDANCE)
+              .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
+              .build()
+          )
+        }
+        speechReady = true
+        speechInitError = null
+        while (true) {
+          val item = pendingSpeech.poll() ?: break
+          speakNow(engine, item.first, item.second)
+        }
+      } catch (e: Exception) {
+        speechReady = false
+        speechInitError = e.message ?: "Inițializarea vocii a eșuat."
+        while (true) {
+          val item = pendingSpeech.poll() ?: break
+          item.second.reject("TTS_INIT", speechInitError, e)
+        }
       }
     }
   }
@@ -76,22 +120,31 @@ class DrivingTrackingModule(private val context: ReactApplicationContext) : Reac
 
   override fun onNewIntent(intent: Intent) {}
 
+  private fun speakNow(engine: TextToSpeech, text: String, promise: Promise) {
+    try {
+      val result = engine.speak(text, TextToSpeech.QUEUE_ADD, null, "trucknav-${System.currentTimeMillis()}")
+      if (result == TextToSpeech.SUCCESS) promise.resolve(true)
+      else promise.reject("TTS_SPEAK", "Telefonul nu a putut reda instrucțiunea vocală.")
+    } catch (e: Exception) {
+      promise.reject("TTS_ERROR", e)
+    }
+  }
+
   @ReactMethod
   fun speak(message: String, promise: Promise) {
     val text = message.trim()
     if (text.isEmpty()) { promise.resolve(false); return }
     val engine = speechEngine
     if (engine == null || !speechReady) {
-      promise.reject("TTS_NOT_READY", "Vocea română se inițializează. Încearcă din nou.")
+      val error = speechInitError
+      if (error != null) {
+        promise.reject("TTS_NOT_READY", error)
+      } else {
+        pendingSpeech.add(Pair(text, promise))
+      }
       return
     }
-    try {
-      val result = engine.speak(text, TextToSpeech.QUEUE_FLUSH, null, "trucknav-${System.currentTimeMillis()}")
-      if (result == TextToSpeech.SUCCESS) promise.resolve(true)
-      else promise.reject("TTS_SPEAK", "Telefonul nu a putut reda instrucțiunea vocală.")
-    } catch (e: Exception) {
-      promise.reject("TTS_ERROR", e)
-    }
+    speakNow(engine, text, promise)
   }
 
   @ReactMethod
@@ -103,6 +156,7 @@ class DrivingTrackingModule(private val context: ReactApplicationContext) : Reac
     try { speechEngine?.stop(); speechEngine?.shutdown() } catch (_: Exception) {}
     speechEngine = null
     speechReady = false
+    while (true) { val item = pendingSpeech.poll() ?: break; item.second.reject("TTS_DESTROYED", "Motorul vocal a fost oprit.") }
     super.invalidate()
   }
 
