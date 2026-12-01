@@ -226,6 +226,7 @@ export default function App() {
   const offRouteCountRef = useRef(0);
   const lastRouteRecalcRef = useRef(0);
   const routeRequestRef = useRef(false);
+  const pendingRouteRecalcRef = useRef(false);
   const lastGpsFixTimestampRef = useRef(0);
   const lastGpsFixRef = useRef<Coordinates | null>(null);
   const lastGpsSpeedRef = useRef(0);
@@ -300,14 +301,18 @@ const [showDrivingTimes, setShowDrivingTimes] = useState(false);
 
   useEffect(() => {
     if (!isDriving || !position || routeCoords.length < 2 || !destinationCoordsRef.current) return;
-    if (routeRequestRef.current || Date.now() - lastRouteRecalcRef.current < 25000) return;
-    const nearestDistance = distanceToRouteMeters(position, routeCoords);
-    if (nearestDistance > 85) offRouteCountRef.current += 1;
+    const latestPosition = lastGpsFixRef.current || position;
+    const nearestDistance = distanceToRouteMeters(latestPosition, routeCoords);
+    if (nearestDistance > 70) offRouteCountRef.current += 1;
     else offRouteCountRef.current = 0;
-    if (offRouteCountRef.current >= 3) {
+    if (offRouteCountRef.current >= 2 && Date.now() - lastRouteRecalcRef.current >= 8000) {
       offRouteCountRef.current = 0;
       lastRouteRecalcRef.current = Date.now();
-      void calculateRoute(destinationCoordsRef.current);
+      if (routeRequestRef.current) {
+        pendingRouteRecalcRef.current = true;
+      } else {
+        void calculateRoute(destinationCoordsRef.current);
+      }
     }
   }, [isDriving, position, routeCoords]);
 
@@ -612,8 +617,9 @@ const [showDrivingTimes, setShowDrivingTimes] = useState(false);
     if (!Number.isFinite(latitude) || !Number.isFinite(longitude) ||
         latitude < -90 || latitude > 90 || longitude < -180 || longitude > 180) return;
     if (Date.now() - fixTimestamp > 15000 || fixTimestamp <= lastGpsFixTimestampRef.current) return;
-    // Evită salturile produse de poziții GPS slabe; nu înlocuiește poziția bună cu una imprecisă.
-    if (Number.isFinite(accuracy) && accuracy > (lastGpsFixRef.current ? 45 : 65)) return;
+    // Nu blocăm navigația pentru fluctuații normale ale preciziei GPS pe telefoane Android.
+    // Acceptăm fixuri până la 100 m; fixurile foarte slabe nu înlocuiesc poziția curentă.
+    if (Number.isFinite(accuracy) && accuracy > 100) return;
 
     const coords = {latitude, longitude};
     const speed = Number(location.coords.speed);
@@ -924,7 +930,8 @@ const [showDrivingTimes, setShowDrivingTimes] = useState(false);
 
   async function calculateRoute(targetOverride?: Coordinates | null, preferredRouteIndex: number = 0) {
     Keyboard.dismiss();
-    if (!position) {
+    const routeOrigin = isDriving ? (lastGpsFixRef.current || position) : position;
+    if (!routeOrigin) {
       Alert.alert('GPS', 'Aștept poziția GPS. Verifică localizarea telefonului.');
       return;
     }
@@ -937,8 +944,9 @@ const [showDrivingTimes, setShowDrivingTimes] = useState(false);
     setLoading(true);
     try {
       const target = targetOverride || await geocodeDestination(destination.trim());
-      const originLat = Number(position.latitude);
-      const originLon = Number(position.longitude);
+      const latestOrigin = isDriving ? (lastGpsFixRef.current || routeOrigin) : routeOrigin;
+      const originLat = Number(latestOrigin.latitude);
+      const originLon = Number(latestOrigin.longitude);
       const targetLat = Number(target.latitude);
       const targetLon = Number(target.longitude);
       const validRomanianCoordinate = (lat: number, lon: number) =>
@@ -1027,6 +1035,17 @@ const [showDrivingTimes, setShowDrivingTimes] = useState(false);
     } finally {
       routeRequestRef.current = false;
       setLoading(false);
+      if (pendingRouteRecalcRef.current && isDriving && destinationCoordsRef.current) {
+        pendingRouteRecalcRef.current = false;
+        lastRouteRecalcRef.current = Date.now();
+        setTimeout(() => {
+          if (!routeRequestRef.current && destinationCoordsRef.current) {
+            void calculateRoute(destinationCoordsRef.current);
+          } else {
+            pendingRouteRecalcRef.current = true;
+          }
+        }, 350);
+      }
     }
   }
 
@@ -1040,7 +1059,10 @@ const [showDrivingTimes, setShowDrivingTimes] = useState(false);
         Alert.alert('GPS indisponibil', 'Aștept poziția GPS pentru a schimba ruta în siguranță.');
         return;
       }
-      if (routeRequestRef.current) return;
+      if (routeRequestRef.current) {
+        pendingRouteRecalcRef.current = true;
+        return;
+      }
       void calculateRoute(destinationCoordsRef.current, index);
       return;
     }
