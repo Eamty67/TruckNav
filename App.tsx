@@ -48,7 +48,7 @@ const MAP_HTML = `<!DOCTYPE html>
  const truckSvg='<div id="truck-icon" class="truck-icon"><svg viewBox="0 0 46 78" xmlns="http://www.w3.org/2000/svg" aria-label="Camion orientat înainte"><rect x="9" y="25" width="28" height="48" rx="4" fill="#d9e1e8" stroke="#263746" stroke-width="2"/><rect x="12" y="29" width="22" height="39" rx="2" fill="#f4f7fa" stroke="#71808c" stroke-width="1.2"/><path d="M14 35H32 M14 41H32 M14 47H32 M14 53H32 M14 59H32" stroke="#a8b4bf" stroke-width="1"/><rect x="5" y="31" width="5" height="15" rx="2" fill="#202a33"/><rect x="36" y="31" width="5" height="15" rx="2" fill="#202a33"/><path d="M10 24 Q10 13 16 7 Q23 2 30 7 Q36 13 36 24 L34 29H12Z" fill="#1674c5" stroke="#17364e" stroke-width="2"/><path d="M15 12 Q23 6 31 12 L33 21H13Z" fill="#9edcf4" stroke="#17364e" stroke-width="1.5"/><path d="M13 22H33L35 28H11Z" fill="#0c4e82" stroke="#17364e" stroke-width="1.3"/><rect x="2" y="13" width="7" height="4" rx="1.5" fill="#263746"/><rect x="37" y="13" width="7" height="4" rx="1.5" fill="#263746"/><rect x="13" y="3" width="6" height="3" rx="1" fill="#fff2b0"/><rect x="27" y="3" width="6" height="3" rx="1" fill="#fff2b0"/><rect x="13" y="69" width="7" height="3" rx="1" fill="#e53935"/><rect x="26" y="69" width="7" height="3" rx="1" fill="#e53935"/><path d="M23 1L19 7H27Z" fill="#ffe082" stroke="#263746" stroke-width=".8"/></svg></div>';
  const truckIcon=L.divIcon({className:'',html:truckSvg,iconSize:[46,78],iconAnchor:[23,39]});
  const cameraIcon=L.divIcon({className:'',html:'<div class="camera-dot"></div>',iconSize:[17,17],iconAnchor:[8,8]});
- const warningIcon=(warning)=>{const title=String(warning.title||'').toLowerCase();const symbol=warning.kind==='signal'?'🚦':(/stop/.test(title)?'🛑':(/acces interzis/.test(title)?'⛔':(/cedează|cedeaza/.test(title)?'🔻':'⚠️'));return L.divIcon({className:'',html:'<div style="font-size:25px;line-height:28px;text-shadow:0 1px 3px #fff,0 0 4px #fff">'+symbol+'</div>',iconSize:[30,30],iconAnchor:[15,15]});};
+ const warningIcon=(warning)=>{const title=String(warning.title||'').toLowerCase();const symbol=warning.kind==='signal'?'🚦':(/stop/.test(title)?'🛑':(/acces interzis/.test(title)?'⛔':(/cedează|cedeaza/.test(title)?'🔻':'⚠️')));return L.divIcon({className:'',html:'<div style="font-size:25px;line-height:28px;text-shadow:0 1px 3px #fff,0 0 4px #fff">'+symbol+'</div>',iconSize:[30,30],iconAnchor:[15,15]});};
  const coords=points=>(points||[]).map(p=>[p.latitude,p.longitude]);
  window.TruckNavMap={
   center:function(p){if(p&&Number.isFinite(p.latitude)&&Number.isFinite(p.longitude))map.setView([p.latitude,p.longitude],17,{animate:true});},
@@ -814,11 +814,8 @@ const [showDrivingTimes, setShowDrivingTimes] = useState(false);
         });
       });
       if (limits.length) {
-        setRoadSpeedLimits(previous => {
-          const merged = new Map(previous.map(item => [item.id, item]));
-          for (const item of limits) merged.set(item.id, item);
-          return Array.from(merged.values());
-        });
+        // Înlocuim limitele rutei anterioare: fiecare variantă are propriile segmente.
+        setRoadSpeedLimits(limits);
         setRouteSpeedLimits([limits.length + ' segmente cu limite publicate identificate de Valhalla']);
       }
     } catch (error) {
@@ -1064,14 +1061,17 @@ const [showDrivingTimes, setShowDrivingTimes] = useState(false);
     lastWarningDistancesRef.current.clear();
       offRouteCountRef.current = 0;
       setRouteSpeedLimits(['Se încarcă limitele de viteză pentru traseu…']);
+      setRoadWarnings([]);
+      setRoadSpeedLimits([]);
+      setActiveSpeedLimit(null);
+      activeSpeedLimitRef.current = '';
+      lastSpeedAlertBucketRef.current = 0;
+      lastRoadDataFetchAtRef.current = 0;
+      lastRoadDataFetchPositionRef.current = null;
       if (targetOverride && isDriving) speakNavigation('Traseul a fost recalculat. Continuăm navigarea.');
       setNavigation(true);
       loadSpeedCameras(chosen.coords);
       void loadValhallaSpeedLimits(chosen.coords);
-      setRoadWarnings([]);
-      setRoadSpeedLimits([]);
-      lastRoadDataFetchAtRef.current = 0;
-      lastRoadDataFetchPositionRef.current = null;
       requestAnimationFrame(() => {
         if (isDriving && (lastGpsFixRef.current || position)) sendMapCommand('center', lastGpsFixRef.current || position);
         else sendMapCommand('fit', chosen.coords);
@@ -1125,8 +1125,13 @@ const [showDrivingTimes, setShowDrivingTimes] = useState(false);
     loadSpeedCameras(option.coords);
     setRoadWarnings([]);
     setRoadSpeedLimits([]);
+    setActiveSpeedLimit(null);
+    activeSpeedLimitRef.current = '';
+    lastSpeedAlertBucketRef.current = 0;
+    setRouteSpeedLimits(['Se încarcă limitele de viteză pentru varianta selectată…']);
     lastRoadDataFetchAtRef.current = 0;
     lastRoadDataFetchPositionRef.current = null;
+    void loadValhallaSpeedLimits(option.coords);
     requestAnimationFrame(() => sendMapCommand('fit', option.coords));
     if (isDriving) speakNavigation('A fost selectat ' + option.label + '.');
   }
