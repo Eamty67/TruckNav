@@ -19,7 +19,6 @@ type TruckSettings = {
 };
 type SavedDestination = {id: string; name: string};
 type SpeedCamera = {id: string; latitude: number; longitude: number; maxspeed?: string};
-type RovinietaCameraZone = {id: string; latitude: number; longitude: number; label: string};
 type RoadWarning = {id: string; latitude: number; longitude: number; kind: 'signal' | 'sign'; title: string; announcement: string};
 type RoadSpeedLimit = {id: string; coordinates: Coordinates[]; limitKmh: number; roadName: string; roadType: string; source: string};
 type RouteOption = {id: string; label: string; coords: Coordinates[]; summary: string; instructions: string[]; steps: RouteStep[]};
@@ -278,10 +277,6 @@ const [showDrivingTimes, setShowDrivingTimes] = useState(false);
   const [routeSteps, setRouteSteps] = useState<RouteStep[]>([]);
   const [activeStepIndex, setActiveStepIndex] = useState(0);
   const [speedCameras, setSpeedCameras] = useState<SpeedCamera[]>([]);
-  const [rovinietaZones, setRovinietaZones] = useState<RovinietaCameraZone[]>([]);
-  const announcedRovinietaStagesRef = useRef<Set<string>>(new Set());
-  const passedRovinietaZonesRef = useRef<Set<string>>(new Set());
-  const lastRovinietaDistancesRef = useRef<Map<string, number>>(new Map());
   const [roadWarnings, setRoadWarnings] = useState<RoadWarning[]>([]);
   const announcedCameraStagesRef = useRef<Set<string>>(new Set());
   const passedSpeedCamerasRef = useRef<Set<string>>(new Set());
@@ -484,7 +479,7 @@ const [showDrivingTimes, setShowDrivingTimes] = useState(false);
       ];
       const nextStage = previousDistance === undefined
         ? (distance <= 1500 && distance >= -25
-            ? stages.find(stage => distance <= stage.limit)
+            ? [...stages].reverse().find(stage => distance <= stage.limit)
             : undefined)
         : stages.find(stage => previousDistance > stage.limit && distance <= stage.limit);
       lastCameraDistancesRef.current.set(id, distance);
@@ -494,36 +489,6 @@ const [showDrivingTimes, setShowDrivingTimes] = useState(false);
     }
   }, [isDriving, position, speedCameras, routeCoords]);
 
-
-  useEffect(() => {
-    if (!isDriving || !position || rovinietaZones.length === 0 || routeCoords.length < 2) return;
-    const currentProgress = routeProgressMeters(position, routeCoords);
-    for (const zone of rovinietaZones) {
-      const id = zone.id;
-      if (passedRovinietaZonesRef.current.has(id)) continue;
-      if (distanceToRouteMeters(zone, routeCoords) > 2500) continue;
-      const zoneProgress = routeProgressMeters(zone, routeCoords);
-      const distance = zoneProgress - currentProgress;
-      if (currentProgress - zoneProgress > 250 && distanceToRouteMeters(position, routeCoords) < 70) {
-        passedRovinietaZonesRef.current.add(id);
-        lastRovinietaDistancesRef.current.delete(id);
-        continue;
-      }
-      const previousDistance = lastRovinietaDistancesRef.current.get(id);
-      const stages = [
-        {key:'1500', limit:1500, message:'Atenție! În aproximativ 1,5 kilometri urmează o zonă de control al rovinietei.'},
-        {key:'1000', limit:1000, message:'Atenție! În aproximativ un kilometru, zonă de control al rovinietei.'},
-        {key:'500', limit:500, message:'Atenție! În aproximativ 500 de metri, zonă de control al rovinietei.'},
-      ];
-      const nextStage = previousDistance === undefined
-        ? (distance <= 1500 && distance >= -250 ? stages.find(stage => distance <= stage.limit) : undefined)
-        : stages.find(stage => previousDistance > stage.limit && distance <= stage.limit);
-      lastRovinietaDistancesRef.current.set(id,distance);
-      if (!nextStage || announcedRovinietaStagesRef.current.has(id+':'+nextStage.key)) continue;
-      announcedRovinietaStagesRef.current.add(id+':'+nextStage.key);
-      speakNavigation(nextStage.message);
-    }
-  }, [isDriving, position, rovinietaZones, routeCoords]);
 
   useEffect(() => {
     if (!isDriving || !position || routeCoords.length < 1) return;
@@ -788,54 +753,6 @@ const [showDrivingTimes, setShowDrivingTimes] = useState(false);
   }
 
 
-  // Locațiile CNAIR sunt publicate ca localități/zone, nu ca poziții GPS exacte.
-  async function loadRovinietaZones(points: Coordinates[]) {
-    announcedRovinietaStagesRef.current.clear();
-    passedRovinietaZonesRef.current.clear();
-    lastRovinietaDistancesRef.current.clear();
-    setRovinietaZones([]);
-    if (points.length < 2) return;
-    const knownPlaces = [
-      'sebes','nadlac','arad','buzoesti','sanduleni','garleni','nicolae balcescu','osorhei',
-      'tiha bargaului','baisa','lacu sarat','lacul sarat','baraganul','movila miresei',
-      'rasnov','sercaia','timisul de sus','lunca calnicului','harman','maracineni','cuza voda',
-      'soceni','mehadia','mihai viteazu','gilau','valcele','jucu','movilita','sfantu gheorghe',
-      'ulmi','petresti','bratovoesti','podari','cosoveni','pielesti','sendreni','vanatori',
-      'cosmesti','calugareni','dragutesti','sandominic','bac ia','sacamas','fetesti','giurgeni',
-      'letcani','popricani','motca','glina','snagov','moisei','balauseri','sangeorgiu de mures',
-      'vaduri','bratasanca','maneciu','albestii','barcanesti','romanesti','romanasi','decebal',
-      'vama','iacobesti','draganesti vlasca','jebel','sannicolau mare','ortisoara','cataloi',
-      'ionesti','budesti','calimanesti','seaca','crasna','rasesti','vulturu','rașești'
-    ];
-    const samples = points.filter((_, index) => index % Math.max(1, Math.floor(points.length / 30)) === 0).slice(0,30);
-    const clauses = samples.map(point =>
-      `node(around:4500,${point.latitude.toFixed(5)},${point.longitude.toFixed(5)})[place~"city|town|village|hamlet"][name];`
-    ).join('');
-    const query = `[out:json][timeout:35];(${clauses});out body;`;
-    try {
-      const response = await fetch(OVERPASS_URL, {
-        method: 'POST',
-        headers: {'Content-Type': 'application/x-www-form-urlencoded; charset=UTF-8'},
-        body: `data=${encodeURIComponent(query)}`,
-      });
-      if (!response.ok) throw new Error(`Overpass HTTP ${response.status}`);
-      const data = await response.json();
-      const normalize = (value: string) => value.toLowerCase().normalize('NFD')
-        .replace(/[\\u0300-\\u036f]/g,'').replace(/[^a-z0-9 ]/g,' ').replace(/\\s+/g,' ').trim();
-      const allowed = new Set(knownPlaces.map(normalize));
-      const zones: RovinietaCameraZone[] = (data.elements || []).map((item: any) => ({
-        id: String(item.id), latitude: Number(item.lat), longitude: Number(item.lon),
-        label: String(item.tags?.name || 'zonă de control'),
-      })).filter((item: RovinietaCameraZone) =>
-        Number.isFinite(item.latitude) && Number.isFinite(item.longitude) && allowed.has(normalize(item.label))
-      );
-      setRovinietaZones(Array.from(new Map(zones.map(item => [item.id,item])).values()));
-    } catch (error) {
-      console.log('Zone de control rovinietă indisponibile:', error);
-      setRovinietaZones([]);
-    }
-  }
-
   // Waze-style: încărcăm permanent doar informațiile din jurul poziției GPS curente,
   // nu trimitem mii de căutări pentru fiecare punct al întregii rute către Overpass.
   async function refreshRoadIntelligence(currentPosition: Coordinates, route: Coordinates[]) {
@@ -1072,7 +989,6 @@ const [showDrivingTimes, setShowDrivingTimes] = useState(false);
       if (targetOverride && isDriving) speakNavigation('Traseul a fost recalculat. Continuăm navigarea.');
       setNavigation(true);
       loadSpeedCameras(chosen.coords);
-      loadRovinietaZones(chosen.coords);
       setRoadWarnings([]);
       setRoadSpeedLimits([]);
       lastRoadDataFetchAtRef.current = 0;
@@ -1128,7 +1044,6 @@ const [showDrivingTimes, setShowDrivingTimes] = useState(false);
     passedWarningsRef.current.clear();
     lastWarningDistancesRef.current.clear();
     loadSpeedCameras(option.coords);
-    loadRovinietaZones(option.coords);
     setRoadWarnings([]);
     setRoadSpeedLimits([]);
     lastRoadDataFetchAtRef.current = 0;
@@ -1205,10 +1120,6 @@ const [showDrivingTimes, setShowDrivingTimes] = useState(false);
     setRouteSteps([]);
     setActiveStepIndex(0);
     setSpeedCameras([]);
-    setRovinietaZones([]);
-    announcedRovinietaStagesRef.current.clear();
-    passedRovinietaZonesRef.current.clear();
-    lastRovinietaDistancesRef.current.clear();
     setRoadWarnings([]);
     announcedWarningsRef.current.clear();
     passedWarningsRef.current.clear();
@@ -1389,8 +1300,6 @@ const [showDrivingTimes, setShowDrivingTimes] = useState(false);
               <Text style={styles.speedInfo}>{routeSpeedLimits[0]}</Text>
             )}
             {navigation && <Text style={styles.cameraInfo}>RADARE FIXE OSM: {speedCameras.length} · date comunitare, pot fi incomplete</Text>}
-            {navigation && <Text style={styles.vignetteInfo}>ZONE ROVINIETĂ: {rovinietaZones.length} localități de control identificate · avertizări aproximative, nu poziții exacte ale camerelor</Text>}
-            {!navigation && <Text style={styles.vignetteInfo}>ROVINIETĂ: verifică valabilitatea înainte de plecare.</Text>}
             <View style={styles.actionRow}>
               <TouchableOpacity style={[styles.greenButton, styles.halfButton]} onPress={saveDestination}>
                 <Text style={styles.buttonText}>☆ SALVEAZĂ</Text>
@@ -1477,5 +1386,4 @@ const styles = StyleSheet.create({
   instructionText: {color: '#fff', fontSize: 12, marginTop: 6, textAlign: 'center'},
   speedInfo: {color: '#ffe08a', fontSize: 10, textAlign: 'center', marginTop: 4},
   cameraInfo: {color: '#ffaaaa', fontSize: 10, textAlign: 'center', marginTop: 3},
-  vignetteInfo: {color: '#d5e0e8', fontSize: 10, textAlign: 'center', marginTop: 4},
 });
