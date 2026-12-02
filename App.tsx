@@ -65,7 +65,7 @@ const MAP_HTML = `<!DOCTYPE html>
    warningLayer.clearLayers();(d.roadWarnings||[]).forEach(w=>L.marker([w.latitude,w.longitude],{icon:warningIcon(w)}).addTo(warningLayer).bindPopup('<b>'+(w.kind==='signal'?'SEMAFOR':'INDICATOR RUTIER')+'</b><br>'+String(w.title||'').replace(/[<>&"]/g,' ')));
    if(d.position){const p=[d.position.latitude,d.position.longitude];if(!truckMarker)truckMarker=L.marker(p,{icon:truckIcon,zIndexOffset:1000}).addTo(map);else truckMarker.setLatLng(p);
     let heading=Number(d.gpsHeading);
-    if(!(Number(d.gpsSpeedKmh)>2&&Number.isFinite(heading)&&heading>=0)&&d.routeCoords&&d.routeCoords.length>1){
+    if(!(d.gpsHeadingValid===true&&Number(d.gpsSpeedKmh)>7&&Number.isFinite(heading)&&heading>=0&&heading<=360)&&d.routeCoords&&d.routeCoords.length>1){
       let nearest=0,best=Infinity;d.routeCoords.forEach((point,index)=>{const dx=point.latitude-d.position.latitude,dy=point.longitude-d.position.longitude,dist=dx*dx+dy*dy;if(dist<best){best=dist;nearest=index;}});
       const a=d.routeCoords[Math.min(nearest+1,d.routeCoords.length-1)];if(a&&nearest<d.routeCoords.length-1){const lat1=d.position.latitude*Math.PI/180,lat2=a.latitude*Math.PI/180,dlon=(a.longitude-d.position.longitude)*Math.PI/180;heading=(Math.atan2(Math.sin(dlon)*Math.cos(lat2),Math.cos(lat1)*Math.sin(lat2)-Math.sin(lat1)*Math.cos(lat2)*Math.cos(dlon))*180/Math.PI+360)%360;}
     }
@@ -288,6 +288,7 @@ function sendMapCommand(command: 'center' | 'fit' | 'update', payload: any) {
   const [navigation, setNavigation] = useState(false);
   const [isDriving, setIsDriving] = useState(false);
   const [gpsHeading, setGpsHeading] = useState(0);
+  const [gpsHeadingValid, setGpsHeadingValid] = useState(false);
   const [showSettings, setShowSettings] = useState(false);
     const [voiceEnabled, setVoiceEnabled] = useState(true);
 const [showDrivingTimes, setShowDrivingTimes] = useState(false);
@@ -327,8 +328,8 @@ const [showDrivingTimes, setShowDrivingTimes] = useState(false);
   }, []);
 
   useEffect(() => {
-    if (mapReady) sendMapCommand('update', {position, routeCoords, speedCameras, roadWarnings, isDriving, gpsHeading, gpsSpeedKmh});
-  }, [mapReady, position, routeCoords, speedCameras, roadWarnings, isDriving, gpsHeading, gpsSpeedKmh, gpsTimestamp]);
+    if (mapReady) sendMapCommand('update', {position, routeCoords, speedCameras, roadWarnings, isDriving, gpsHeading, gpsHeadingValid, gpsSpeedKmh});
+  }, [mapReady, position, routeCoords, speedCameras, roadWarnings, isDriving, gpsHeading, gpsHeadingValid, gpsSpeedKmh, gpsTimestamp]);
 
   useEffect(() => {
     if (mapReady && position && routeCoords.length < 2) {
@@ -449,10 +450,8 @@ const [showDrivingTimes, setShowDrivingTimes] = useState(false);
       }
       // Anunțuri scurte, pe distanța rămasă de-a lungul traseului, nu în linie dreaptă.
       const stages = [
-        {key: '150', limit: 150, prefix: 'În 150 de metri: '},
-        {key: '100', limit: 100, prefix: 'În 100 de metri: '},
-        {key: '50', limit: 50, prefix: 'În 50 de metri: '},
-        {key: '10', limit: 10, prefix: 'În 10 metri: '},
+        {key: '300', limit: 300, prefix: 'Atenție, în aproximativ 300 de metri: '},
+        {key: '150', limit: 150, prefix: 'Atenție, în aproximativ 150 de metri: '},
       ];
       const nextStage = previousDistance === undefined
         ? [...stages].reverse().find(stage => distance <= stage.limit)
@@ -460,15 +459,9 @@ const [showDrivingTimes, setShowDrivingTimes] = useState(false);
       lastWarningDistancesRef.current.set(id, distance);
       if (!nextStage || announcedWarningsRef.current.has(id + ':' + nextStage.key)) continue;
       announcedWarningsRef.current.add(id + ':' + nextStage.key);
-      let instruction = 'Indicator rutier. Respectați semnalizarea.';
-      if (warning.kind === 'signal') instruction = 'Semafor în față. Atenție la culoare.';
-      else if (/STOP/i.test(warning.title)) instruction = 'STOP. Opriți complet.';
-      else if (/cedează/i.test(warning.title)) instruction = 'Cedează trecerea. Reduceți viteza.';
-      else if (/înălțime/i.test(warning.title)) instruction = warning.title + '. Verificați camionul.';
-      else if (/tonaj|greutate/i.test(warning.title)) instruction = warning.title + '. Verificați masa.';
-      else if (/lățime/i.test(warning.title)) instruction = warning.title + '. Verificați lățimea.';
-      else if (/viteză/i.test(warning.title)) instruction = warning.title + '. Reduceți viteza.';
-      else instruction = warning.title + '. Respectați indicatorul.';
+      const instruction = warning.announcement || (warning.kind === 'signal'
+        ? 'Semafor în față. Reduceți viteza și respectați culoarea semaforului.'
+        : warning.title + '. Respectați indicatorul și obligațiile de circulație.');
       speakNavigation(nextStage.prefix + instruction);
       break;
     }
@@ -670,6 +663,7 @@ const [showDrivingTimes, setShowDrivingTimes] = useState(false);
     // Direcția GPS este instabilă la viteze mici; păstrăm ultima direcție validă.
     if (speedKmh > 7 && Number.isFinite(heading) && heading >= 0 && heading <= 360) {
       setGpsHeading(heading);
+      setGpsHeadingValid(true);
     }
   }
 
