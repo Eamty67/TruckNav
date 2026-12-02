@@ -564,9 +564,9 @@ const [showDrivingTimes, setShowDrivingTimes] = useState(false);
 
     for (const record of roadSpeedLimits) {
       if (!record.coordinates || record.coordinates.length < 1) continue;
-      if (distanceToRouteMeters(record.coordinates[0], routeCoords) > 85) continue;
+      if (distanceToRouteMeters(record.coordinates[0], routeCoords) > 130) continue;
       const distance = distanceToRouteMeters(position, record.coordinates);
-      if (distance <= 100 && (!nearest || distance < nearest.distance)) nearest = {record, distance};
+      if (distance <= 180 && (!nearest || distance < nearest.distance)) nearest = {record, distance};
     }
 
     const roadTypeLabel = (type: string, name: string) => {
@@ -973,9 +973,9 @@ const [showDrivingTimes, setShowDrivingTimes] = useState(false);
         const point = {latitude: Number(item.lat), longitude: Number(item.lon)};
         if (!Number.isFinite(point.latitude) || !Number.isFinite(point.longitude)) continue;
         const lateral = distanceToRouteMeters(point, route);
-        if (lateral > 65) continue;
+        if (lateral > 120) continue;
         const progress = routeProgressMeters(point, route);
-        if (progress < currentProgress - 100 || progress > currentProgress + 4500) continue;
+        if (progress < currentProgress - 100 || progress > currentProgress + 6000) continue;
         const raw = String(tags.traffic_sign || '').toLowerCase();
         const code = raw.replace(/[;,_ ]/g, '');
         const isSignal = tags.highway === 'traffic_signals';
@@ -1016,7 +1016,15 @@ const [showDrivingTimes, setShowDrivingTimes] = useState(false);
         }
         warnings.push({id: String(item.id), latitude: point.latitude, longitude: point.longitude, kind: isSignal ? 'signal' : 'sign', title, announcement});
       }
-      setRoadWarnings(Array.from(new Map(warnings.map(item => [item.id, item])).values()));
+      if (warnings.length) {
+        setRoadWarnings(previous => {
+          const merged = new Map(previous.map(item => [item.id, item]));
+          for (const item of warnings) merged.set(item.id, item);
+          return Array.from(merged.values()).filter(item => distanceToRouteMeters(item, route) <= 120 &&
+            routeProgressMeters(item, route) >= currentProgress - 100 &&
+            routeProgressMeters(item, route) <= currentProgress + 6000);
+        });
+      }
       setRoadSpeedLimits(previous => {
         const merged = new Map(previous.map(item => [item.id, item]));
         for (const item of limits) merged.set(item.id, item);
@@ -1429,7 +1437,7 @@ const [showDrivingTimes, setShowDrivingTimes] = useState(false);
             <View style={styles.speedPanelDivider} />
             <View style={styles.speedPanelCell}>
               <Text style={styles.speedPanelLabel}>VITEZA CAMIONULUI</Text>
-              <Text style={[styles.speedPanelCurrent, activeSpeedLimit && (gpsSpeedKmh || 0) >= activeSpeedLimit.limitKmh + 5 ? styles.speedPanelOver : null]}>{gpsTimestamp && Date.now() - gpsTimestamp < 5000 ? Math.round(gpsSpeedKmh || 0) : '—'}</Text>
+              <Text style={[styles.speedPanelCurrent, activeSpeedLimit && (gpsSpeedKmh || 0) >= activeSpeedLimit.limitKmh + 5 ? styles.speedPanelOver : null]}>{gpsTimestamp && Date.now() - gpsTimestamp < 30000 ? Math.round(gpsSpeedKmh || 0) : '—'}</Text>
               <Text style={styles.speedPanelUnit}>km/h GPS</Text>
             </View>
           </View>}
