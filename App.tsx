@@ -232,25 +232,25 @@ function simplifyNavigationInstruction(rawInstruction: string): string {
   // Direcțiile geografice nu sunt indicații utile la volan. Le înlocuim
   // cu formulări simple, raportate la direcția de deplasare.
   instruction = instruction
-    .replace(/\\bspre\\s+(?:nord(?:[- ]?est|[- ]?vest)?|sud(?:[- ]?est|[- ]?vest)?|est|vest)\\b/gi, 'înainte')
-    .replace(/\\b(?:nord[- ]?est|nord[- ]?vest|sud[- ]?est|sud[- ]?vest|nord|sud|est|vest)\\b/gi, 'înainte')
-    .replace(/\\bîn direcția\\s+înainte\\b/gi, 'înainte')
-    .replace(/\\s+/g, ' ')
+    .replace(/\bspre\s+(?:nord(?:[- ]?est|[- ]?vest)?|sud(?:[- ]?est|[- ]?vest)?|est|vest)\b/gi, 'înainte')
+    .replace(/\b(?:nord[- ]?est|nord[- ]?vest|sud[- ]?est|sud[- ]?vest|nord|sud|est|vest)\b/gi, 'înainte')
+    .replace(/\bîn direcția\s+înainte\b/gi, 'înainte')
+    .replace(/\s+/g, ' ')
     .trim();
 
   // Simplificăm comenzile vocale, păstrând numele drumului și detaliile utile.
   instruction = instruction
-    .replace(/^(?:continuați|continuă|continua|mergeți|mergi|urmați|urmează)\\s+(?:înainte\\s+)?/i, 'Condu înainte ')
-    .replace(/^(?:faceți|fă|faceti|fa)\\s+(?:la\\s+)?dreapta\\b/i, 'Fă dreapta')
-    .replace(/^(?:virați|virează|virati|vireaza)\\s+(?:la\\s+)?dreapta\\b/i, 'Fă dreapta')
-    .replace(/^(?:faceți|fă|faceti|fa)\\s+(?:la\\s+)?stânga\\b/i, 'Fă stânga')
-    .replace(/^(?:virați|virează|virati|vireaza)\\s+(?:la\\s+)?stânga\\b/i, 'Fă stânga')
-    .replace(/^(?:întoarceți|întoarce|intoarceti|intoarce)\\b/i, 'Întoarce')
-    .replace(/^(?:continuați|continuă|continua|mergeți|mergi)\\s+înainte\\b/i, 'Condu înainte');
+    .replace(/^(?:continuați|continuă|continua|mergeți|mergi|urmați|urmează)\s+(?:înainte\s+)?/i, 'Condu înainte ')
+    .replace(/^(?:faceți|fă|faceti|fa)\s+(?:la\s+)?dreapta\b/i, 'Fă dreapta')
+    .replace(/^(?:virați|virează|virati|vireaza)\s+(?:la\s+)?dreapta\b/i, 'Fă dreapta')
+    .replace(/^(?:faceți|fă|faceti|fa)\s+(?:la\s+)?stânga\b/i, 'Fă stânga')
+    .replace(/^(?:virați|virează|virati|vireaza)\s+(?:la\s+)?stânga\b/i, 'Fă stânga')
+    .replace(/^(?:întoarceți|întoarce|intoarceti|intoarce)\b/i, 'Întoarce')
+    .replace(/^(?:continuați|continuă|continua|mergeți|mergi)\s+înainte\b/i, 'Condu înainte');
 
-  instruction = instruction.replace(/\\s+([,.;])/g, '$1').trim();
+  instruction = instruction.replace(/\s+([,.;])/g, '$1').trim();
   if (!instruction) return 'Condu înainte.';
-  if (/^condu înainte\\s*$/i.test(instruction)) return 'Condu înainte.';
+  if (/^condu înainte\s*$/i.test(instruction)) return 'Condu înainte.';
   return instruction;
 }
 
