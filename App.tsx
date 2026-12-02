@@ -395,9 +395,9 @@ const [showDrivingTimes, setShowDrivingTimes] = useState(false);
     const latestPosition = lastGpsFixRef.current || position;
     if (Date.now() - lastGpsFixTimestampRef.current > 10000 || lastGpsAccuracyRef.current > 45) return;
     const nearestDistance = distanceToRouteMeters(latestPosition, routeCoords);
-    if (nearestDistance > 45) offRouteCountRef.current += 1;
+    if (nearestDistance > 32) offRouteCountRef.current += 1;
     else offRouteCountRef.current = 0;
-    if (offRouteCountRef.current >= 3 && Date.now() - lastRouteRecalcRef.current >= 6000) {
+    if (offRouteCountRef.current >= 2 && Date.now() - lastRouteRecalcRef.current >= 5000) {
       offRouteCountRef.current = 0;
       lastRouteRecalcRef.current = Date.now();
       const rerouteOrigin = latestPosition;
@@ -412,7 +412,7 @@ const [showDrivingTimes, setShowDrivingTimes] = useState(false);
     const previous = lastRoadDataFetchPositionRef.current;
     const moved = previous ? distanceMeters(previous, position) : Infinity;
     if (roadDataFetchInFlightRef.current) return;
-    if (now - lastRoadDataFetchAtRef.current < 12000 && moved < 250) return;
+    if (now - lastRoadDataFetchAtRef.current < 8000 && moved < 150) return;
     lastRoadDataFetchAtRef.current = now;
     lastRoadDataFetchPositionRef.current = position;
     void refreshRoadIntelligence(position, routeCoords);
@@ -504,7 +504,6 @@ const [showDrivingTimes, setShowDrivingTimes] = useState(false);
       // Anunțuri scurte, pe distanța rămasă de-a lungul traseului, nu în linie dreaptă.
       const stages = [
         {key: '1000', limit: 1000, prefix: 'Atenție, în aproximativ un kilometru: '},
-        {key: '500', limit: 500, prefix: 'Atenție, în aproximativ 500 de metri: '},
       ];
       const nextStage = previousDistance === undefined
         ? [...stages].reverse().find(stage => distance <= stage.limit)
@@ -592,17 +591,12 @@ const [showDrivingTimes, setShowDrivingTimes] = useState(false);
         if (!upcoming || remaining < upcoming.remaining) upcoming = {record, remaining};
       }
       if (upcoming) {
-        const key = upcoming.record.id + ':' + upcoming.record.limitKmh + ':' + upcoming.record.roadType;
-        const stage = upcoming.remaining <= 500 ? '500' : '1000';
-        const announcementKey = key + ':' + stage;
-        if (!announcedUpcomingSpeedRef.current.has(announcementKey)) {
-          announcedUpcomingSpeedRef.current.add(announcementKey);
+        const key = String(upcoming.record.roadName || '') + ':' + String(upcoming.record.roadType || '') + ':' + upcoming.record.limitKmh;
+        if (!announcedUpcomingSpeedRef.current.has(key)) {
+          announcedUpcomingSpeedRef.current.add(key);
           const typeLabel = roadTypeLabel(upcoming.record.roadType, upcoming.record.roadName);
-          const prefix = upcoming.remaining <= 500
-            ? 'Atenție, în aproximativ 500 de metri '
-            : 'Atenție, în aproximativ un kilometru ';
-          speakNavigation(prefix + 'urmează ' + typeLabel + ', cu limita maximă de viteză de ' +
-            upcoming.record.limitKmh + ' kilometri pe oră.');
+          speakNavigation('Atenție, în aproximativ un kilometru urmează ' + typeLabel +
+            ', cu limita maximă de viteză de ' + upcoming.record.limitKmh + ' kilometri pe oră.');
         }
       }
     }
@@ -618,13 +612,17 @@ const [showDrivingTimes, setShowDrivingTimes] = useState(false);
 
     const record = nearest.record;
     const roadLabel = roadTypeLabel(record.roadType, record.roadName);
-    const roadKey = record.id + ':' + record.roadName + ':' + record.roadType + ':' + record.limitKmh;
+    const roadKey = String(record.roadName || '') + ':' + String(record.roadType || '') + ':' + record.limitKmh;
     if (activeSpeedLimitRef.current !== roadKey) {
       activeSpeedLimitRef.current = roadKey;
       lastSpeedAlertBucketRef.current = 0;
       setActiveSpeedLimit(record);
-      speakNavigation('Intri pe ' + roadLabel + '. Limita maximă de viteză este ' +
-        record.limitKmh + ' kilometri pe oră.');
+      // Dacă limita a fost deja anunțată cu 1 km înainte, nu repetăm la intrarea pe segment.
+      if (!announcedUpcomingSpeedRef.current.has(roadKey)) {
+        announcedUpcomingSpeedRef.current.add(roadKey);
+        speakNavigation('Intri pe ' + roadLabel + '. Limita maximă de viteză este ' +
+          record.limitKmh + ' kilometri pe oră.');
+      }
       return;
     }
 
@@ -894,13 +892,16 @@ const [showDrivingTimes, setShowDrivingTimes] = useState(false);
     try {
       const lat = currentPosition.latitude.toFixed(5);
       const lon = currentPosition.longitude.toFixed(5);
-      const radius = 4500;
+      const radius = 9000;
       const clauses = [
         `way(around:${radius},${lat},${lon})[highway][maxspeed];`,
         `way(around:${radius},${lat},${lon})[highway][maxspeed:hgv];`,
         `node(around:${radius},${lat},${lon})[highway=traffic_signals];`,
+        `node(around:${radius},${lat},${lon})[traffic_signals];`,
         `node(around:${radius},${lat},${lon})[crossing=traffic_signals];`,
         `node(around:${radius},${lat},${lon})[traffic_sign];`,
+        `node(around:${radius},${lat},${lon})[traffic_sign:forward];`,
+        `node(around:${radius},${lat},${lon})[traffic_sign:backward];`,
         `node(around:${radius},${lat},${lon})[maxheight];`,
         `node(around:${radius},${lat},${lon})[maxweight];`,
         `node(around:${radius},${lat},${lon})[maxwidth];`,
@@ -973,9 +974,9 @@ const [showDrivingTimes, setShowDrivingTimes] = useState(false);
         const point = {latitude: Number(item.lat), longitude: Number(item.lon)};
         if (!Number.isFinite(point.latitude) || !Number.isFinite(point.longitude)) continue;
         const lateral = distanceToRouteMeters(point, route);
-        if (lateral > 120) continue;
+        if (lateral > 180) continue;
         const progress = routeProgressMeters(point, route);
-        if (progress < currentProgress - 100 || progress > currentProgress + 6000) continue;
+        if (progress < currentProgress - 100 || progress > currentProgress + 10000) continue;
         const raw = String(tags.traffic_sign || '').toLowerCase();
         const code = raw.replace(/[;,_ ]/g, '');
         const isSignal = tags.highway === 'traffic_signals';
@@ -1022,7 +1023,7 @@ const [showDrivingTimes, setShowDrivingTimes] = useState(false);
           for (const item of warnings) merged.set(item.id, item);
           return Array.from(merged.values()).filter(item => distanceToRouteMeters(item, route) <= 120 &&
             routeProgressMeters(item, route) >= currentProgress - 100 &&
-            routeProgressMeters(item, route) <= currentProgress + 6000);
+            routeProgressMeters(item, route) <= currentProgress + 10000);
         });
       }
       setRoadSpeedLimits(previous => {
