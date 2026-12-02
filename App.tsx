@@ -48,7 +48,7 @@ const MAP_HTML = `<!DOCTYPE html>
  const truckSvg='<div id="truck-icon" class="truck-icon"><svg viewBox="0 0 46 78" xmlns="http://www.w3.org/2000/svg" aria-label="Camion orientat înainte"><rect x="9" y="25" width="28" height="48" rx="4" fill="#d9e1e8" stroke="#263746" stroke-width="2"/><rect x="12" y="29" width="22" height="39" rx="2" fill="#f4f7fa" stroke="#71808c" stroke-width="1.2"/><path d="M14 35H32 M14 41H32 M14 47H32 M14 53H32 M14 59H32" stroke="#a8b4bf" stroke-width="1"/><rect x="5" y="31" width="5" height="15" rx="2" fill="#202a33"/><rect x="36" y="31" width="5" height="15" rx="2" fill="#202a33"/><path d="M10 24 Q10 13 16 7 Q23 2 30 7 Q36 13 36 24 L34 29H12Z" fill="#1674c5" stroke="#17364e" stroke-width="2"/><path d="M15 12 Q23 6 31 12 L33 21H13Z" fill="#9edcf4" stroke="#17364e" stroke-width="1.5"/><path d="M13 22H33L35 28H11Z" fill="#0c4e82" stroke="#17364e" stroke-width="1.3"/><rect x="2" y="13" width="7" height="4" rx="1.5" fill="#263746"/><rect x="37" y="13" width="7" height="4" rx="1.5" fill="#263746"/><rect x="13" y="3" width="6" height="3" rx="1" fill="#fff2b0"/><rect x="27" y="3" width="6" height="3" rx="1" fill="#fff2b0"/><rect x="13" y="69" width="7" height="3" rx="1" fill="#e53935"/><rect x="26" y="69" width="7" height="3" rx="1" fill="#e53935"/><path d="M23 1L19 7H27Z" fill="#ffe082" stroke="#263746" stroke-width=".8"/></svg></div>';
  const truckIcon=L.divIcon({className:'',html:truckSvg,iconSize:[46,78],iconAnchor:[23,39]});
  const cameraIcon=L.divIcon({className:'',html:'<div class="camera-dot"></div>',iconSize:[17,17],iconAnchor:[8,8]});
- const warningIcon=(warning)=>{const title=String(warning.title||'').toLowerCase();const symbol=warning.kind==='signal'?'🚦':(/stop/.test(title)?'🛑':(/acces interzis/.test(title)?'⛔':(/cedează|cedeaza/.test(title)?'🔻':'⚠️')));return L.divIcon({className:'',html:'<div style="font-size:25px;line-height:28px;text-shadow:0 1px 3px #fff,0 0 4px #fff">'+symbol+'</div>',iconSize:[30,30],iconAnchor:[15,15]});};
+ const warningIcon=(warning)=>{const title=String(warning.title||'').toLowerCase();let bg='#f59e0b',symbol='⚠';if(warning.kind==='signal'){bg='#dc2626';symbol='🚦';}else if(/stop/.test(title)){bg='#dc2626';symbol='STOP';}else if(/cedează|cedeaza/.test(title)){bg='#facc15';symbol='▼';}else if(/interzis|no entry/.test(title)){bg='#dc2626';symbol='⛔';}else if(/prioritate/.test(title)){bg='#2563eb';symbol='◇';}else if(/viteză|viteza/.test(title)){bg='#ea580c';symbol='50';}else if(/înălțime|inaltime|tonaj|greutate|lățime|latime/.test(title)){bg='#7c3aed';symbol='HGV';}return L.divIcon({className:'',html:'<div style="width:32px;height:32px;border:3px solid white;border-radius:50%;background:'+bg+';color:white;display:flex;align-items:center;justify-content:center;font-size:'+(symbol.length>2?'9':'18')+'px;font-weight:900;box-shadow:0 1px 6px #222">'+symbol+'</div>',iconSize:[36,36],iconAnchor:[18,18]});};
  const coords=points=>(points||[]).map(p=>[p.latitude,p.longitude]);
  window.TruckNavMap={
   center:function(p){if(p&&Number.isFinite(p.latitude)&&Number.isFinite(p.longitude))map.setView([p.latitude,p.longitude],17,{animate:true});},
@@ -450,8 +450,8 @@ const [showDrivingTimes, setShowDrivingTimes] = useState(false);
       }
       // Anunțuri scurte, pe distanța rămasă de-a lungul traseului, nu în linie dreaptă.
       const stages = [
-        {key: '300', limit: 300, prefix: 'Atenție, în aproximativ 300 de metri: '},
-        {key: '150', limit: 150, prefix: 'Atenție, în aproximativ 150 de metri: '},
+        {key: '1000', limit: 1000, prefix: 'Atenție, în aproximativ un kilometru: '},
+        {key: '500', limit: 500, prefix: 'Atenție, în aproximativ 500 de metri: '},
       ];
       const nextStage = previousDistance === undefined
         ? [...stages].reverse().find(stage => distance <= stage.limit)
@@ -459,9 +459,12 @@ const [showDrivingTimes, setShowDrivingTimes] = useState(false);
       lastWarningDistancesRef.current.set(id, distance);
       if (!nextStage || announcedWarningsRef.current.has(id + ':' + nextStage.key)) continue;
       announcedWarningsRef.current.add(id + ':' + nextStage.key);
-      const instruction = warning.announcement || (warning.kind === 'signal'
-        ? 'Semafor în față. Reduceți viteza și respectați culoarea semaforului.'
-        : warning.title + '. Respectați indicatorul și obligațiile de circulație.');
+      const titleLower = String(warning.title || '').toLowerCase();
+      const instruction = warning.kind === 'signal'
+        ? 'Urmează semafor. Respectă culorile semaforului și oprește la roșu.'
+        : (/cedează|cedeaza/.test(titleLower)
+          ? 'Urmează indicatorul Cedează trecerea. În următorii 500 de metri trebuie să acorzi prioritate vehiculelor care circulă pe drumul prioritar. Redu viteza și asigură-te.'
+          : (warning.announcement || warning.title + '. Respectă indicatorul și obligațiile de circulație.'));
       speakNavigation(nextStage.prefix + instruction);
       break;
     }
