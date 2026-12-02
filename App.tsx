@@ -205,7 +205,7 @@ function buildRouteOption(trip: any, index: number): RouteOption | null {
     coords.push(...points);
     (leg.maneuvers || []).forEach((m: any) => {
       if (!m.instruction) return;
-      const instruction = simplifyNavigationInstruction(String(m.instruction));
+      const instruction = simplifyNavigationInstruction(String(m.instruction), m);
       instructions.push(instruction);
       const ix = Number(m.begin_shape_index ?? m.end_shape_index ?? 0);
       const coordinate = points[Math.max(0, Math.min(points.length - 1, ix))];
@@ -225,12 +225,31 @@ function buildRouteOption(trip: any, index: number): RouteOption | null {
   };
 }
 
-function simplifyNavigationInstruction(rawInstruction: string): string {
+function simplifyNavigationInstruction(rawInstruction: string, maneuver: any = {}): string {
   let instruction = String(rawInstruction || '').trim();
   if (!instruction) return 'Condu înainte.';
 
-  // Direcțiile geografice nu sunt indicații utile la volan. Le înlocuim
-  // cu formulări simple, raportate la direcția de deplasare.
+  // Ieșirea din sensul giratoriu trebuie să reflecte exact traseul calculat.
+  const roundabout = /sens giratoriu|giratoriu|roundabout|rotary/.test(instruction.toLowerCase());
+  if (roundabout) {
+    const rawExit = Number(
+      maneuver?.roundabout_exit_count ??
+      maneuver?.exit_number ??
+      maneuver?.roundabout_exit ??
+      0
+    );
+    const textExit = instruction.match(/(?:a\s*)?(\d{1,2})\s*(?:-?a)?\s*ieșire|(?:a\s*)?(\d{1,2})(?:-a)?\s+ieșire|(?:the\s+)?(\d{1,2})(?:st|nd|rd|th)?\s+exit/i);
+    const exitNumber = Number.isFinite(rawExit) && rawExit > 0
+      ? rawExit
+      : Number(textExit?.[1] || textExit?.[2] || textExit?.[3] || 0);
+    if (exitNumber > 0 && exitNumber < 20) {
+      const ordinal = exitNumber === 1 ? 'prima' : exitNumber === 2 ? 'a doua' : exitNumber === 3 ? 'a treia' : exitNumber === 4 ? 'a patra' : 'a ' + exitNumber + '-a';
+      return 'La următoarea intersecție, ieși pe ' + ordinal + ' ieșire.';
+    }
+    return 'La următorul sens giratoriu, urmează ieșirea indicată de traseu.';
+  }
+
+  // Eliminăm complet punctele cardinale: nu sunt instrucțiuni de condus.
   instruction = instruction
     .replace(/\bspre\s+(?:nord(?:[- ]?est|[- ]?vest)?|sud(?:[- ]?est|[- ]?vest)?|est|vest)\b/gi, 'înainte')
     .replace(/\b(?:nord[- ]?est|nord[- ]?vest|sud[- ]?est|sud[- ]?vest|nord|sud|est|vest)\b/gi, 'înainte')
@@ -238,20 +257,25 @@ function simplifyNavigationInstruction(rawInstruction: string): string {
     .replace(/\s+/g, ' ')
     .trim();
 
-  // Simplificăm comenzile vocale, păstrând numele drumului și detaliile utile.
-  instruction = instruction
-    .replace(/^(?:continuați|continuă|continua|mergeți|mergi|urmați|urmează)\s+(?:înainte\s+)?/i, 'Condu înainte ')
-    .replace(/^(?:faceți|fă|faceti|fa)\s+(?:la\s+)?dreapta\b/i, 'Fă dreapta')
-    .replace(/^(?:virați|virează|virati|vireaza)\s+(?:la\s+)?dreapta\b/i, 'Fă dreapta')
-    .replace(/^(?:faceți|fă|faceti|fa)\s+(?:la\s+)?stânga\b/i, 'Fă stânga')
-    .replace(/^(?:virați|virează|virati|vireaza)\s+(?:la\s+)?stânga\b/i, 'Fă stânga')
-    .replace(/^(?:întoarceți|întoarce|intoarceti|intoarce)\b/i, 'Întoarce')
-    .replace(/^(?:continuați|continuă|continua|mergeți|mergi)\s+înainte\b/i, 'Condu înainte');
-
-  instruction = instruction.replace(/\s+([,.;])/g, '$1').trim();
-  if (!instruction) return 'Condu înainte.';
-  if (/^condu înainte\s*$/i.test(instruction)) return 'Condu înainte.';
-  return instruction;
+  // Formulări scurte și naturale pentru șofer.
+  if (/u-turn|u turn|întoarce|intoarce|întoarcere|intoarcere/i.test(instruction)) return 'Întoarce.';
+  if (/stânga|stanga|left/i.test(instruction)) {
+    return /intersec|junction/i.test(instruction)
+      ? 'La următoarea intersecție, fă stânga.'
+      : 'Fă stânga.';
+  }
+  if (/dreapta|right/i.test(instruction)) {
+    return /intersec|junction/i.test(instruction)
+      ? 'La următoarea intersecție, fă dreapta.'
+      : 'Fă dreapta.';
+  }
+  if (/înainte|inainte|straight|continua|continue|mergeți|mergi/i.test(instruction)) {
+    return 'Condu înainte.';
+  }
+  if (/ramifica|ieșirea|iesirea|exit/i.test(instruction)) {
+    return 'Urmează drumul indicat de traseu.';
+  }
+  return instruction.replace(/\s+([,.;])/g, '$1').trim();
 }
 
 function navigationArrow(instruction: string): string {
