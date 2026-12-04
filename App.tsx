@@ -437,7 +437,9 @@ const [showDrivingTimes, setShowDrivingTimes] = useState(false);
     const latestPosition = lastGpsFixRef.current || position;
     if (Date.now() - lastGpsFixTimestampRef.current > 10000 || lastGpsAccuracyRef.current > 75) return;
     const nearestDistance = distanceToRouteMeters(latestPosition, routeCoords);
-    if (nearestDistance > 45) offRouteCountRef.current += 1;
+    // 35 m detectează mai repede intrarea pe un drum paralel, fără a reacționa
+    // la abateri GPS mici; sunt cerute două poziții consecutive valide.
+    if (nearestDistance > 35) offRouteCountRef.current += 1;
     else if (!isOffRouteRef.current) offRouteCountRef.current = 0;
     if (offRouteCountRef.current >= 2 && Date.now() - lastRouteRecalcRef.current >= 5000) {
       offRouteCountRef.current = 0;
@@ -1109,7 +1111,11 @@ const [showDrivingTimes, setShowDrivingTimes] = useState(false);
     setLoading(true);
     try {
       const target = targetOverride || await geocodeDestination(destination.trim());
-      const latestOrigin = forcedOrigin || (isDriving ? (lastGpsFixRef.current || routeOrigin) : routeOrigin);
+      // La recalculare în timpul cursei folosim cea mai nouă poziție GPS,
+      // nu fixul mai vechi care a declanșat detectarea ieșirii de pe traseu.
+      const latestOrigin = isDriving
+        ? (lastGpsFixRef.current || forcedOrigin || routeOrigin)
+        : (forcedOrigin || routeOrigin);
       const originLat = Number(latestOrigin.latitude);
       const originLon = Number(latestOrigin.longitude);
       const targetLat = Number(target.latitude);
@@ -1283,9 +1289,17 @@ const [showDrivingTimes, setShowDrivingTimes] = useState(false);
     lastRoadDataFetchPositionRef.current = null;
     setIsDriving(true);
     setNavigation(true);
-    requestAnimationFrame(() => {
-      sendMapCommand('center', position);
-    });
+    // Lasă ecranul de navigare să se așeze înainte de redimensionarea WebView/MapLibre.
+    // Evită schimbarea simultană a layout-ului și animația WebGL la apăsarea START CURSĂ.
+    setTimeout(() => {
+      try {
+        mapRef.current?.injectJavaScript('window.TruckNavMap && window.TruckNavMap.resize(); true;');
+        const currentFix = lastGpsFixRef.current || position;
+        if (currentFix) sendMapCommand('center', currentFix);
+      } catch (error) {
+        console.log('Pregătire hartă navigare:', error);
+      }
+    }, 350);
   }
 
   function exitFullScreen() {
