@@ -259,15 +259,12 @@ function simplifyNavigationInstruction(rawInstruction: string, maneuver: any = {
   let instruction = String(rawInstruction || '').trim();
   if (!instruction) return 'Condu înainte.';
 
-  // Verificăm geometria traseului pentru a elimina comenzile false de virare.
+  // Geometria traseului stabilește sensul virajului; textul motorului poate confunda stânga/dreapta.
   const turnAngle = maneuverTurnAngle(shape, maneuver);
-  if (turnAngle !== null && Math.abs(turnAngle) < 27 &&
-      /stânga|stanga|left|dreapta|right|slight|u-turn|întoarce|intoarce/i.test(instruction)) {
-    return 'Condu înainte.';
-  }
 
-  // Ieșirea din sensul giratoriu trebuie să reflecte exact traseul calculat.
-  const roundabout = /sens giratoriu|giratoriu|roundabout|rotary/.test(instruction.toLowerCase()) || [26, 27, 28].includes(Number(maneuver?.type));
+  // Ieșirea din sensul giratoriu trebuie să reflecte manevra calculată.
+  // Tipurile Valhalla 26/27 sunt intrare/ieșire din giratoriu; 28 nu este tratat automat ca giratoriu.
+  const roundabout = /sens giratoriu|giratoriu|roundabout|rotary/.test(instruction.toLowerCase()) || [26, 27].includes(Number(maneuver?.type));
   if (roundabout) {
     const rawExit = Number(
       maneuver?.roundabout_exit_count ??
@@ -276,14 +273,31 @@ function simplifyNavigationInstruction(rawInstruction: string, maneuver: any = {
       0
     );
     const textExit = instruction.match(/(?:a\s*)?(\d{1,2})\s*(?:-?a)?\s*ieșire|(?:a\s*)?(\d{1,2})(?:-a)?\s+ieșire|(?:the\s+)?(\d{1,2})(?:st|nd|rd|th)?\s+exit/i);
+    const ordinalExit = /prima|întâia|first\s+exit/i.test(instruction) ? 1
+      : /a\s+doua|second\s+exit/i.test(instruction) ? 2
+      : /a\s+treia|third\s+exit/i.test(instruction) ? 3
+      : /a\s+patra|fourth\s+exit/i.test(instruction) ? 4
+      : /a\s+cincea|fifth\s+exit/i.test(instruction) ? 5 : 0;
     const exitNumber = Number.isFinite(rawExit) && rawExit > 0
       ? rawExit
-      : Number(textExit?.[1] || textExit?.[2] || textExit?.[3] || 0);
+      : Number(textExit?.[1] || textExit?.[2] || textExit?.[3] || ordinalExit);
     if (exitNumber > 0 && exitNumber < 20) {
       const ordinal = exitNumber === 1 ? 'prima' : exitNumber === 2 ? 'a doua' : exitNumber === 3 ? 'a treia' : exitNumber === 4 ? 'a patra' : 'a ' + exitNumber + '-a';
       return 'La următoarea intersecție, ieși pe ' + ordinal + ' ieșire.';
     }
     return 'La următorul sens giratoriu, urmează ieșirea indicată de traseu.';
+  }
+
+  // Dacă geometria indică un viraj clar, ea are prioritate față de textul ambiguu al motorului.
+  if (turnAngle !== null && Math.abs(turnAngle) >= 27 &&
+      /stânga|stanga|left|dreapta|right|slight|bear|turn|vira|întoarce|intoarce/i.test(instruction)) {
+    return turnAngle > 0 ? 'La următoarea intersecție, fă dreapta.' : 'La următoarea intersecție, fă stânga.';
+  }
+  if (turnAngle !== null && Math.abs(turnAngle) < 27 &&
+      /stânga|stanga|left|dreapta|right/i.test(instruction)) {
+    if (/keep left|stay left|ține(?:ți)?(?:-te)? pe stânga|păstrează(?:-te)? pe stânga/i.test(instruction)) return 'Păstrează banda din stânga.';
+    if (/keep right|stay right|ține(?:ți)?(?:-te)? pe dreapta|păstrează(?:-te)? pe dreapta/i.test(instruction)) return 'Păstrează banda din dreapta.';
+    return 'Condu înainte.';
   }
 
   // Eliminăm complet punctele cardinale: nu sunt instrucțiuni de condus.
@@ -453,7 +467,7 @@ const [showDrivingTimes, setShowDrivingTimes] = useState(false);
     const nearestDistance = distanceToRouteMeters(latestPosition, routeCoords);
     // 35 m detectează mai repede intrarea pe un drum paralel, fără a reacționa
     // la abateri GPS mici; sunt cerute două poziții consecutive valide.
-    if (nearestDistance > 35) offRouteCountRef.current += 1;
+    if (nearestDistance > 25) offRouteCountRef.current += 1;
     else if (!isOffRouteRef.current) offRouteCountRef.current = 0;
     if (offRouteCountRef.current >= 2 && Date.now() - lastRouteRecalcRef.current >= 5000) {
       offRouteCountRef.current = 0;
@@ -1086,12 +1100,10 @@ const [showDrivingTimes, setShowDrivingTimes] = useState(false);
         if (lateral > 180) continue;
         const progress = routeProgressMeters(point, route);
         if (progress < currentProgress - 100 || progress > currentProgress + 10000) continue;
-        const raw = String(tags.traffic_sign || '').toLowerCase();
+        const raw = String(tags.traffic_sign || tags['traffic_sign:forward'] || tags['traffic_sign:backward'] || '').toLowerCase();
         const code = raw.replace(/[;,_ ]/g, '');
         const isSignal = tags.highway === 'traffic_signals' || tags.crossing === 'traffic_signals' || tags.traffic_signals !== undefined;
-        // În navigație anunțăm doar semafoarele; indicatoarele rutiere nu se mai citesc vocal și nu se mai afișează ca avertizări.
-        if (!isSignal) continue;
-        let title = 'Semafor';
+        let title = isSignal ? 'Semafor' : 'Indicator rutier';
         let announcement = 'Atenție, urmează un indicator rutier. Reduceți viteza și respectați semnalizarea.';
         if (isSignal) {
           title = 'Semafor';
@@ -1120,23 +1132,21 @@ const [showDrivingTimes, setShowDrivingTimes] = useState(false);
         } else if (tags.hgv === 'no') {
           title = 'Acces interzis camioanelor';
           announcement = 'Atenție, acces interzis camioanelor. Nu continuați pe acel drum.';
-        } else if (tags.traffic_sign) {
-          title = 'Indicator ' + String(tags.traffic_sign).replace(/[_;]/g, ' ');
+        } else if (raw) {
+          title = 'Indicator ' + raw.replace(/[_;]/g, ' ');
           announcement = 'Atenție, urmează indicatorul ' + title + '. Respectați semnalizarea.';
         } else {
           continue;
         }
         warnings.push({id: String(item.id), latitude: point.latitude, longitude: point.longitude, kind: isSignal ? 'signal' : 'sign', title, announcement});
       }
-      if (warnings.length) {
-        setRoadWarnings(previous => {
-          const merged = new Map(previous.map(item => [item.id, item]));
-          for (const item of warnings) merged.set(item.id, item);
-          return Array.from(merged.values()).filter(item => distanceToRouteMeters(item, route) <= 120 &&
-            routeProgressMeters(item, route) >= currentProgress - 100 &&
-            routeProgressMeters(item, route) <= currentProgress + 10000);
-        });
-      }
+      setRoadWarnings(previous => {
+        const merged = new Map(previous.map(item => [item.id, item]));
+        for (const item of warnings) merged.set(item.id, item);
+        return Array.from(merged.values()).filter(item => distanceToRouteMeters(item, route) <= 120 &&
+          routeProgressMeters(item, route) >= currentProgress - 100 &&
+          routeProgressMeters(item, route) <= currentProgress + 10000);
+      });
       setRoadSpeedLimits(previous => {
         const merged = new Map(previous.map(item => [item.id, item]));
         for (const item of limits) merged.set(item.id, item);
@@ -1168,8 +1178,13 @@ const [showDrivingTimes, setShowDrivingTimes] = useState(false);
     setLoading(true);
     try {
       const target = targetOverride || await geocodeDestination(destination.trim());
-      // La recalculare în timpul cursei folosim cea mai nouă poziție GPS,
-      // nu fixul mai vechi care a declanșat detectarea ieșirii de pe traseu.
+      // În timpul cursei acceptăm numai fixul GPS curent și precis. Nu pornim o rută nouă
+      // din coordonatele vechi salvate la începutul cursei sau la prima abatere.
+      const gpsAgeMs = Date.now() - lastGpsFixTimestampRef.current;
+      const freshGpsAvailable = !!lastGpsFixRef.current && gpsAgeMs >= 0 && gpsAgeMs <= 10000 && lastGpsAccuracyRef.current <= 75;
+      if (isDriving && !freshGpsAvailable) {
+        throw new Error('Aștept o poziție GPS proaspătă și precisă. Ruta nu va fi recalculată dintr-o poziție veche.');
+      }
       const latestOrigin = isDriving
         ? (lastGpsFixRef.current || forcedOrigin || routeOrigin)
         : (forcedOrigin || routeOrigin);
@@ -1236,6 +1251,13 @@ const [showDrivingTimes, setShowDrivingTimes] = useState(false);
       const chosenIndex = Math.max(0, Math.min(options.length - 1, Math.floor(preferredRouteIndex)));
       setSelectedRouteIndex(chosenIndex);
       const chosen = options[chosenIndex];
+      if (isDriving && targetOverride) {
+        const startGap = distanceMeters(chosen.coords[0], latestOrigin);
+        const endGap = distanceMeters(chosen.coords[chosen.coords.length - 1], target);
+        if (startGap > 120 || endGap > 250) {
+          throw new Error('Motorul de rutare nu a pornit traseul din poziția GPS actuală a camionului. Păstrez destinația și voi încerca din nou cu următorul fix GPS.');
+        }
+      }
       destinationCoordsRef.current = target;
       isOffRouteRef.current = false;
       offRouteAnnouncedRef.current = false;
@@ -1267,7 +1289,16 @@ const [showDrivingTimes, setShowDrivingTimes] = useState(false);
         else sendMapCommand('fit', chosen.coords);
       });
     } catch (error: any) {
-      Alert.alert('Traseu indisponibil', error?.message || 'A apărut o eroare la calcularea traseului.');
+      if (isDriving && targetOverride) {
+        // Păstrăm starea de abatere; următoarele poziții GPS valide vor declanșa o nouă încercare.
+        isOffRouteRef.current = true;
+        offRouteCountRef.current = 1;
+        lastRouteRecalcRef.current = Date.now();
+        void speakNavigation('Nu am putut confirma ruta nouă din poziția camionului. Verific din nou GPS-ul.');
+        console.log('Recalculare rută eșuată:', error?.message || error);
+      } else {
+        Alert.alert('Traseu indisponibil', error?.message || 'A apărut o eroare la calcularea traseului.');
+      }
     } finally {
       routeRequestRef.current = false;
       setLoading(false);
