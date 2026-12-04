@@ -65,12 +65,12 @@ function update(d){
  clearMarkers(cameraMarkers);(d.speedCameras||[]).forEach(c=>{const e=document.createElement('div');e.className='camera-marker';cameraMarkers.push(new maplibregl.Marker({element:e}).setLngLat([c.longitude,c.latitude]).setPopup(popup('Cameră radar fixă OSM'+(c.maxspeed?' · '+c.maxspeed:''))).addTo(map));});
  clearMarkers(warningMarkers);(d.roadWarnings||[]).forEach(w=>{const e=document.createElement('div');if(w.kind==='signal'){e.className='signal-marker';e.innerHTML='<i style="background:#ff2525"></i><i style="background:#ffd21f"></i><i style="background:#20d45a"></i>';}else{e.className='warning-marker';let bg='#f59e0b',sym='!';const t=String(w.title||'').toLowerCase();if(/stop/.test(t)){bg='#dc2626';sym='STOP';}else if(/cedează|cedeaza/.test(t)){bg='#facc15';sym='▼';}else if(/interzis/.test(t)){bg='#dc2626';sym='−';}else if(/prioritate/.test(t)){bg='#2563eb';sym='◇';}else if(/viteză|viteza/.test(t)){bg='#fff';sym='50';e.style.color='#dc2626';}e.style.background=bg;e.textContent=sym;}warningMarkers.push(new maplibregl.Marker({element:e}).setLngLat([w.longitude,w.latitude]).setPopup(popup((w.kind==='signal'?'SEMAFOR: ':'INDICATOR: ')+String(w.title||''))).addTo(map));});
  if(route.length>1){const end=route[route.length-1];if(destinationMarker)destinationMarker.remove();const e=document.createElement('div');e.style.cssText='width:18px;height:18px;border-radius:50% 50% 50% 0;background:#e53935;border:3px solid white;transform:rotate(-45deg);box-shadow:0 2px 5px #333';destinationMarker=new maplibregl.Marker({element:e,anchor:'bottom'}).setLngLat([end.longitude,end.latitude]).setPopup(popup('Destinație')).addTo(map);}else if(destinationMarker){destinationMarker.remove();destinationMarker=null;}
- if(d.position){const p=[d.position.longitude,d.position.latitude];if(!truckMarker)truckMarker=new maplibregl.Marker({element:truckElement,anchor:'center',rotationAlignment:'viewport',pitchAlignment:'viewport'}).setLngLat(p).addTo(map);else truckMarker.setLngLat(p);let h=Number(d.gpsHeading);if(!(d.gpsHeadingValid===true&&Number(d.gpsSpeedKmh)>7&&Number.isFinite(h)&&h>=0&&h<=360)&&route.length>1){let best=Infinity,bestBearing=lastHeading;for(let i=0;i<route.length-1;i++){const distance=distanceToSegmentLocal(d.position,route[i],route[i+1]);if(distance<best){best=distance;bestBearing=bearingBetween(route[i],route[i+1]);}}h=bestBearing;}if(Number.isFinite(h))lastHeading=h;if(d.isDriving){map.easeTo({center:p,zoom:17.2,pitch:58,bearing:lastHeading,duration:lastDriving?450:700});truckInner.style.transform='rotate(0deg)';}else{truckInner.style.transform='rotate(0deg)';map.easeTo({center:p,zoom:16.5,pitch:52,bearing:lastHeading,duration:500});}}else if(truckMarker){truckMarker.remove();truckMarker=null;}
+ if(d.position){const p=[d.position.longitude,d.position.latitude];if(!truckMarker)truckMarker=new maplibregl.Marker({element:truckElement,anchor:'center',rotationAlignment:'viewport',pitchAlignment:'viewport'}).setLngLat(p).addTo(map);else truckMarker.setLngLat(p);let h=Number(d.gpsHeading);if(!(d.gpsHeadingValid===true&&Number(d.gpsSpeedKmh)>7&&Number.isFinite(h)&&h>=0&&h<=360)&&route.length>1){let best=Infinity,bestBearing=lastHeading;for(let i=0;i<route.length-1;i++){const distance=distanceToSegmentLocal(d.position,route[i],route[i+1]);if(distance<best){best=distance;bestBearing=bearingBetween(route[i],route[i+1]);}}h=bestBearing;}if(Number.isFinite(h))lastHeading=h;if(d.isDriving){map.jumpTo({center:p,zoom:16.2,pitch:48,bearing:lastHeading});truckInner.style.transform='rotate(0deg)';}else{truckInner.style.transform='rotate(0deg)';map.jumpTo({center:p,zoom:15.8,pitch:45,bearing:lastHeading});}}else if(truckMarker){truckMarker.remove();truckMarker=null;}
  lastDriving=!!d.isDriving;
 }
 map.on('load',()=>{addRouteLayers();window.ReactNativeWebView&&window.ReactNativeWebView.postMessage('TRUCKNAV_MAP_READY');});
 map.on('error',e=>{if(e&&e.error)console.log('MapLibre:',e.error.message);});
-window.TruckNavMap={center:function(p){if(p&&Number.isFinite(p.latitude)&&Number.isFinite(p.longitude))map.easeTo({center:[p.longitude,p.latitude],zoom:17.2,pitch:55,duration:500});},fit:function(points){const a=(points||[]).filter(p=>Number.isFinite(p.latitude)&&Number.isFinite(p.longitude));if(a.length>1){const b=new maplibregl.LngLatBounds();a.forEach(p=>b.extend([p.longitude,p.latitude]));map.fitBounds(b,{padding:{top:55,bottom:55,left:45,right:45},maxZoom:15,duration:600,pitch:0});}},update:update};
+window.TruckNavMap={resize:function(){try{map.resize();}catch(e){console.log('Map resize:',e&&e.message||e);}},center:function(p){if(p&&Number.isFinite(p.latitude)&&Number.isFinite(p.longitude)){try{map.resize();map.jumpTo({center:[p.longitude,p.latitude],zoom:16.2,pitch:48,bearing:lastHeading});}catch(e){console.log('Map center:',e&&e.message||e);}}},fit:function(points){const a=(points||[]).filter(p=>Number.isFinite(p.latitude)&&Number.isFinite(p.longitude));if(a.length>1){const b=new maplibregl.LngLatBounds();a.forEach(p=>b.extend([p.longitude,p.latitude]));map.fitBounds(b,{padding:{top:55,bottom:55,left:45,right:45},maxZoom:15,duration:600,pitch:0});}},update:update};
 })();
 </script></body></html>`;
 
@@ -1321,9 +1321,16 @@ const [showDrivingTimes, setShowDrivingTimes] = useState(false);
     lastRoadDataFetchPositionRef.current = null;
     setIsDriving(true);
     setNavigation(true);
-    requestAnimationFrame(() => {
-      sendMapCommand('center', position);
-    });
+    // Lăsăm layout-ul ecranului complet să se așeze înainte de redimensionarea WebView.
+    // Evităm animațiile WebGL grele exact în momentul pornirii navigării.
+    setTimeout(() => {
+      try {
+        mapRef.current?.injectJavaScript('window.TruckNavMap && window.TruckNavMap.resize(); true;');
+        sendMapCommand('center', lastGpsFixRef.current || position);
+      } catch (error) {
+        console.log('Pregătire hartă navigare:', error);
+      }
+    }, 350);
   }
 
   function exitFullScreen() {
