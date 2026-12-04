@@ -1089,7 +1089,9 @@ const [showDrivingTimes, setShowDrivingTimes] = useState(false);
         const raw = String(tags.traffic_sign || '').toLowerCase();
         const code = raw.replace(/[;,_ ]/g, '');
         const isSignal = tags.highway === 'traffic_signals' || tags.crossing === 'traffic_signals' || tags.traffic_signals !== undefined;
-        let title = 'Indicator rutier';
+        // În navigație anunțăm doar semafoarele; indicatoarele rutiere nu se mai citesc vocal și nu se mai afișează ca avertizări.
+        if (!isSignal) continue;
+        let title = 'Semafor';
         let announcement = 'Atenție, urmează un indicator rutier. Reduceți viteza și respectați semnalizarea.';
         if (isSignal) {
           title = 'Semafor';
