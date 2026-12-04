@@ -7,6 +7,8 @@ import android.os.Build
 import android.media.AudioAttributes
 import android.app.Activity
 import android.net.Uri
+import android.os.PowerManager
+import android.provider.Settings
 import java.io.File
 import android.speech.tts.TextToSpeech
 import android.speech.tts.UtteranceProgressListener
@@ -160,6 +162,40 @@ class DrivingTrackingModule(private val context: ReactApplicationContext) : Reac
   }
 
   override fun getName() = "DrivingTracking"
+
+  @ReactMethod
+  fun requestBatteryOptimizationExemption(promise: Promise) {
+    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.M) { promise.resolve(true); return }
+    try {
+      val power = context.getSystemService(android.content.Context.POWER_SERVICE) as PowerManager
+      if (power.isIgnoringBatteryOptimizations(context.packageName)) {
+        promise.resolve(true)
+        return
+      }
+      val intent = Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS).apply {
+        data = Uri.parse("package:" + context.packageName)
+        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+      }
+      context.startActivity(intent)
+      promise.resolve(false)
+    } catch (e: Exception) {
+      promise.reject("BATTERY_SETTINGS", "Nu am putut deschide setarea de baterie.", e)
+    }
+  }
+
+  @ReactMethod
+  fun openAppSettings(promise: Promise) {
+    try {
+      val intent = Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS).apply {
+        data = Uri.parse("package:" + context.packageName)
+        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+      }
+      context.startActivity(intent)
+      promise.resolve(true)
+    } catch (e: Exception) {
+      promise.reject("APP_SETTINGS", "Nu am putut deschide setările TruckNav.", e)
+    }
+  }
 
   @ReactMethod
   fun start(promise: Promise) {
