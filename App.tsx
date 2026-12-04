@@ -1530,6 +1530,9 @@ const [showDrivingTimes, setShowDrivingTimes] = useState(false);
 
             <View style={styles.navigationBottomRow}>
               <Text style={styles.navigationMeta}>{routeSummary} · GPS</Text>
+              <TouchableOpacity style={styles.previewButtonCompact} onPress={() => setShowSettings(true)} accessibilityLabel="Deschide setările TruckNav">
+                <Text style={styles.buttonText}>⚙</Text>
+              </TouchableOpacity>
               <TouchableOpacity style={[styles.soundToggleCompact, voiceEnabled ? styles.soundOn : styles.soundOff]} onPress={toggleVoice}>
                 <Text style={styles.buttonText}>{voiceEnabled ? '🔊' : '🔇'}</Text>
               </TouchableOpacity>
