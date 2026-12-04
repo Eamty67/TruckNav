@@ -37,44 +37,38 @@ const OVERPASS_URL = 'https://overpass-api.de/api/interpreter';
 
 const MAP_HTML = `<!DOCTYPE html>
 <html><head><meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
-<link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css">
-<style>html,body,#map{height:100%;width:100%;margin:0;padding:0;background:#e8edf0}.leaflet-control-attribution{font-size:10px}.truck-icon{width:46px;height:78px;transform-origin:50% 50%;transition:transform .18s linear;filter:drop-shadow(0 2px 3px rgba(0,0,0,.55))}.truck-icon svg{display:block;width:100%;height:100%;overflow:visible}.camera-dot{width:13px;height:13px;border-radius:50%;background:#e11d48;border:2px solid white;box-shadow:0 1px 5px #333}</style>
-</head><body><div id="map"></div><script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script><script>
+<link href="https://unpkg.com/maplibre-gl@5.6.1/dist/maplibre-gl.css" rel="stylesheet">
+<style>
+html,body,#map{height:100%;width:100%;margin:0;padding:0;background:#dce7ed;overflow:hidden}.maplibregl-ctrl-attrib{font-size:10px}.maplibregl-ctrl-logo{display:none}
+.truck-marker{width:42px;height:66px;filter:drop-shadow(0 3px 4px rgba(0,0,0,.55));transform-origin:50% 50%}.truck-marker svg{width:100%;height:100%;display:block}
+.camera-marker{width:17px;height:17px;border-radius:50%;background:#e11d48;border:3px solid white;box-shadow:0 2px 6px #222}
+.warning-marker{width:34px;height:34px;border:3px solid #fff;border-radius:50%;display:flex;align-items:center;justify-content:center;font-size:16px;font-weight:900;color:#fff;box-shadow:0 2px 7px #111}
+.signal-marker{width:22px;height:54px;padding:4px 3px;border:2px solid #fff;border-radius:8px;background:#202833;box-shadow:0 2px 7px #111;display:flex;flex-direction:column;align-items:center;justify-content:space-around}.signal-marker i{display:block;width:13px;height:13px;border-radius:50%;border:1px solid #fff}
+</style></head><body><div id="map"></div>
+<script src="https://unpkg.com/maplibre-gl@5.6.1/dist/maplibre-gl.js"></script><script>
 (function(){
- const map=L.map('map',{zoomControl:false}).setView([44.4268,26.1025],7);
- L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png',{maxZoom:19,attribution:'© OpenStreetMap contributors'}).addTo(map);
- let routeLayer=null,routeOutline=null,truckMarker=null,destinationMarker=null,cameraLayer=L.layerGroup().addTo(map);
- let warningLayer=L.layerGroup().addTo(map);
- const truckSvg='<div id="truck-icon" class="truck-icon"><svg viewBox="0 0 46 78" xmlns="http://www.w3.org/2000/svg" aria-label="Camion orientat înainte"><rect x="9" y="25" width="28" height="48" rx="4" fill="#d9e1e8" stroke="#263746" stroke-width="2"/><rect x="12" y="29" width="22" height="39" rx="2" fill="#f4f7fa" stroke="#71808c" stroke-width="1.2"/><path d="M14 35H32 M14 41H32 M14 47H32 M14 53H32 M14 59H32" stroke="#a8b4bf" stroke-width="1"/><rect x="5" y="31" width="5" height="15" rx="2" fill="#202a33"/><rect x="36" y="31" width="5" height="15" rx="2" fill="#202a33"/><path d="M10 24 Q10 13 16 7 Q23 2 30 7 Q36 13 36 24 L34 29H12Z" fill="#1674c5" stroke="#17364e" stroke-width="2"/><path d="M15 12 Q23 6 31 12 L33 21H13Z" fill="#9edcf4" stroke="#17364e" stroke-width="1.5"/><path d="M13 22H33L35 28H11Z" fill="#0c4e82" stroke="#17364e" stroke-width="1.3"/><rect x="2" y="13" width="7" height="4" rx="1.5" fill="#263746"/><rect x="37" y="13" width="7" height="4" rx="1.5" fill="#263746"/><rect x="13" y="3" width="6" height="3" rx="1" fill="#fff2b0"/><rect x="27" y="3" width="6" height="3" rx="1" fill="#fff2b0"/><rect x="13" y="69" width="7" height="3" rx="1" fill="#e53935"/><rect x="26" y="69" width="7" height="3" rx="1" fill="#e53935"/><path d="M23 1L19 7H27Z" fill="#ffe082" stroke="#263746" stroke-width=".8"/></svg></div>';
- const truckIcon=L.divIcon({className:'',html:truckSvg,iconSize:[46,78],iconAnchor:[23,39]});
- const cameraIcon=L.divIcon({className:'',html:'<div class="camera-dot"></div>',iconSize:[17,17],iconAnchor:[8,8]});
- const warningIcon=(warning)=>{const title=String(warning.title||'').toLowerCase();if(warning.kind==='signal'){return L.divIcon({className:'',html:'<div style="width:22px;height:54px;padding:4px 3px;border:2px solid #fff;border-radius:8px;background:#202833;box-shadow:0 2px 7px #111;display:flex;flex-direction:column;align-items:center;justify-content:space-around"><i style="display:block;width:13px;height:13px;border-radius:50%;background:#ff2525;border:1px solid #fff"></i><i style="display:block;width:13px;height:13px;border-radius:50%;background:#ffd21f;border:1px solid #fff"></i><i style="display:block;width:13px;height:13px;border-radius:50%;background:#20d45a;border:1px solid #fff"></i></div>',iconSize:[30,62],iconAnchor:[15,31]});}let bg='#f59e0b',symbol='!';if(/stop/.test(title)){bg='#dc2626';symbol='STOP';}else if(/cedează|cedeaza/.test(title)){bg='#facc15';symbol='▼';}else if(/interzis|no entry/.test(title)){bg='#dc2626';symbol='−';}else if(/prioritate/.test(title)){bg='#2563eb';symbol='◇';}else if(/viteză|viteza/.test(title)){bg='#fff';symbol='50';}else if(/înălțime|inaltime|tonaj|greutate|lățime|latime/.test(title)){bg='#7c3aed';symbol='HGV';}return L.divIcon({className:'',html:'<div style="width:34px;height:34px;border:3px solid #fff;border-radius:50%;background:'+bg+';color:'+(bg==='#fff'?'#dc2626':'#fff')+';display:flex;align-items:center;justify-content:center;font-size:'+(symbol.length>2?'9':'18')+'px;font-weight:900;box-shadow:0 2px 7px #111;text-shadow:none">'+symbol+'</div>',iconSize:[40,40],iconAnchor:[20,20]});};
- const coords=points=>(points||[]).map(p=>[p.latitude,p.longitude]);
- window.TruckNavMap={
-  center:function(p){if(p&&Number.isFinite(p.latitude)&&Number.isFinite(p.longitude))map.setView([p.latitude,p.longitude],17,{animate:true});},
-  fit:function(points){const a=coords(points);if(a.length>1)map.fitBounds(a,{padding:[35,35],maxZoom:15});},
-  update:function(d){
-   if(d.routeCoords&&d.routeCoords.length>1){
-    const a=coords(d.routeCoords);if(routeOutline)map.removeLayer(routeOutline);if(routeLayer)map.removeLayer(routeLayer);
-    routeOutline=L.polyline(a,{color:'#fff',weight:11,lineCap:'round',lineJoin:'round'}).addTo(map);
-    routeLayer=L.polyline(a,{color:'#0066ff',weight:7,lineCap:'round',lineJoin:'round'}).addTo(map);
-    const end=d.routeCoords[d.routeCoords.length-1];if(destinationMarker)map.removeLayer(destinationMarker);
-    destinationMarker=L.marker([end.latitude,end.longitude]).addTo(map).bindPopup('Destinație');
-   }else{if(routeOutline){map.removeLayer(routeOutline);routeOutline=null;}if(routeLayer){map.removeLayer(routeLayer);routeLayer=null;}if(destinationMarker){map.removeLayer(destinationMarker);destinationMarker=null;}}
-   cameraLayer.clearLayers();(d.speedCameras||[]).forEach(c=>L.marker([c.latitude,c.longitude],{icon:cameraIcon}).addTo(cameraLayer).bindPopup('Cameră radar fixă OSM'+(c.maxspeed?' · '+c.maxspeed:'')));
-   warningLayer.clearLayers();(d.roadWarnings||[]).forEach(w=>L.marker([w.latitude,w.longitude],{icon:warningIcon(w)}).addTo(warningLayer).bindPopup('<b>'+(w.kind==='signal'?'SEMAFOR':'INDICATOR RUTIER')+'</b><br>'+String(w.title||'').replace(/[<>&"]/g,' ')));
-   if(d.position){const p=[d.position.latitude,d.position.longitude];if(!truckMarker)truckMarker=L.marker(p,{icon:truckIcon,zIndexOffset:1000}).addTo(map);else truckMarker.setLatLng(p);
-    let heading=Number(d.gpsHeading);
-    if(!(d.gpsHeadingValid===true&&Number(d.gpsSpeedKmh)>7&&Number.isFinite(heading)&&heading>=0&&heading<=360)&&d.routeCoords&&d.routeCoords.length>1){
-      let nearest=0,best=Infinity;d.routeCoords.forEach((point,index)=>{const dx=point.latitude-d.position.latitude,dy=point.longitude-d.position.longitude,dist=dx*dx+dy*dy;if(dist<best){best=dist;nearest=index;}});
-      const a=d.routeCoords[Math.min(nearest+1,d.routeCoords.length-1)];if(a&&nearest<d.routeCoords.length-1){const lat1=d.position.latitude*Math.PI/180,lat2=a.latitude*Math.PI/180,dlon=(a.longitude-d.position.longitude)*Math.PI/180;heading=(Math.atan2(Math.sin(dlon)*Math.cos(lat2),Math.cos(lat1)*Math.sin(lat2)-Math.sin(lat1)*Math.cos(lat2)*Math.cos(dlon))*180/Math.PI+360)%360;}
-    }
-    const el=truckMarker.getElement();if(el){const inner=el.querySelector('#truck-icon');if(inner&&Number.isFinite(heading))inner.style.transform='rotate('+heading+'deg)';}
-    if(d.isDriving){if(map.getZoom()!==17)map.setZoom(17,{animate:false});map.panTo(p,{animate:true,duration:0.35});}
-   }else if(truckMarker){map.removeLayer(truckMarker);truckMarker=null;}
-  }
- };
- setTimeout(()=>window.ReactNativeWebView&&window.ReactNativeWebView.postMessage('TRUCKNAV_MAP_READY'),300);
+if(!window.maplibregl){window.ReactNativeWebView&&window.ReactNativeWebView.postMessage('TRUCKNAV_MAP_ERROR:MapLibre nu s-a încărcat');return;}
+const map=new maplibregl.Map({container:'map',style:'https://tiles.openfreemap.org/styles/liberty',center:[26.1025,44.4268],zoom:7,pitch:0,bearing:0,attributionControl:true,renderWorldCopies:false,antialias:true});
+map.addControl(new maplibregl.NavigationControl({showCompass:false,showZoom:false}),'top-right');
+let truckMarker=null,destinationMarker=null,cameraMarkers=[],warningMarkers=[],lastDriving=false,lastHeading=0;
+const truckElement=document.createElement('div');truckElement.className='truck-marker';truckElement.innerHTML='<svg viewBox="0 0 46 78" xmlns="http://www.w3.org/2000/svg"><ellipse cx="23" cy="42" rx="17" ry="33" fill="#15202b" opacity=".22"/><rect x="9" y="25" width="28" height="48" rx="4" fill="#d9e1e8" stroke="#263746" stroke-width="2"/><rect x="12" y="29" width="22" height="39" rx="2" fill="#f4f7fa" stroke="#71808c" stroke-width="1.2"/><path d="M14 35H32 M14 41H32 M14 47H32 M14 53H32 M14 59H32" stroke="#a8b4bf" stroke-width="1"/><rect x="5" y="31" width="5" height="15" rx="2" fill="#202a33"/><rect x="36" y="31" width="5" height="15" rx="2" fill="#202a33"/><path d="M10 24 Q10 13 16 7 Q23 2 30 7 Q36 13 36 24 L34 29H12Z" fill="#1674c5" stroke="#17364e" stroke-width="2"/><path d="M15 12 Q23 6 31 12 L33 21H13Z" fill="#9edcf4" stroke="#17364e" stroke-width="1.5"/><path d="M13 22H33L35 28H11Z" fill="#0c4e82" stroke="#17364e" stroke-width="1.3"/><rect x="13" y="3" width="6" height="3" rx="1" fill="#fff2b0"/><rect x="27" y="3" width="6" height="3" rx="1" fill="#fff2b0"/><rect x="13" y="69" width="7" height="3" rx="1" fill="#e53935"/><rect x="26" y="69" width="7" height="3" rx="1" fill="#e53935"/><path d="M23 1L19 7H27Z" fill="#ffe082" stroke="#263746" stroke-width=".8"/></svg>';
+function clearMarkers(list){list.forEach(m=>m.remove());list.length=0;}
+function popup(t){return new maplibregl.Popup({offset:12,maxWidth:'220px'}).setText(String(t||''));}
+function routeFeature(points){return {type:'FeatureCollection',features:points.length>1?[{type:'Feature',properties:{},geometry:{type:'LineString',coordinates:points.map(p=>[p.longitude,p.latitude])}}]:[]};}
+function addRouteLayers(){if(!map.getSource('trucknav-route'))map.addSource('trucknav-route',{type:'geojson',data:routeFeature([])});if(!map.getLayer('trucknav-route-casing'))map.addLayer({id:'trucknav-route-casing',type:'line',source:'trucknav-route',layout:{'line-cap':'round','line-join':'round'},paint:{'line-color':'#fff','line-width':13,'line-opacity':.96}});if(!map.getLayer('trucknav-route-line'))map.addLayer({id:'trucknav-route-line',type:'line',source:'trucknav-route',layout:{'line-cap':'round','line-join':'round'},paint:{'line-color':'#20c65a','line-width':8,'line-opacity':.99}});}
+function bearingBetween(a,b){const r=Math.PI/180,x=a.latitude*r,y=b.latitude*r,d=(b.longitude-a.longitude)*r;return (Math.atan2(Math.sin(d)*Math.cos(y),Math.cos(x)*Math.sin(y)-Math.sin(x)*Math.cos(y)*Math.cos(d))*180/Math.PI+360)%360;}
+function update(d){
+ const route=d.routeCoords||[];
+ if(map.isStyleLoaded()){addRouteLayers();map.getSource('trucknav-route').setData(routeFeature(route));}else map.once('load',()=>{addRouteLayers();map.getSource('trucknav-route').setData(routeFeature(route));});
+ clearMarkers(cameraMarkers);(d.speedCameras||[]).forEach(c=>{const e=document.createElement('div');e.className='camera-marker';cameraMarkers.push(new maplibregl.Marker({element:e}).setLngLat([c.longitude,c.latitude]).setPopup(popup('Cameră radar fixă OSM'+(c.maxspeed?' · '+c.maxspeed:''))).addTo(map));});
+ clearMarkers(warningMarkers);(d.roadWarnings||[]).forEach(w=>{const e=document.createElement('div');if(w.kind==='signal'){e.className='signal-marker';e.innerHTML='<i style="background:#ff2525"></i><i style="background:#ffd21f"></i><i style="background:#20d45a"></i>';}else{e.className='warning-marker';let bg='#f59e0b',sym='!';const t=String(w.title||'').toLowerCase();if(/stop/.test(t)){bg='#dc2626';sym='STOP';}else if(/cedează|cedeaza/.test(t)){bg='#facc15';sym='▼';}else if(/interzis/.test(t)){bg='#dc2626';sym='−';}else if(/prioritate/.test(t)){bg='#2563eb';sym='◇';}else if(/viteză|viteza/.test(t)){bg='#fff';sym='50';e.style.color='#dc2626';}e.style.background=bg;e.textContent=sym;}warningMarkers.push(new maplibregl.Marker({element:e}).setLngLat([w.longitude,w.latitude]).setPopup(popup((w.kind==='signal'?'SEMAFOR: ':'INDICATOR: ')+String(w.title||''))).addTo(map));});
+ if(route.length>1){const end=route[route.length-1];if(destinationMarker)destinationMarker.remove();const e=document.createElement('div');e.style.cssText='width:18px;height:18px;border-radius:50% 50% 50% 0;background:#e53935;border:3px solid white;transform:rotate(-45deg);box-shadow:0 2px 5px #333';destinationMarker=new maplibregl.Marker({element:e,anchor:'bottom'}).setLngLat([end.longitude,end.latitude]).setPopup(popup('Destinație')).addTo(map);}else if(destinationMarker){destinationMarker.remove();destinationMarker=null;}
+ if(d.position){const p=[d.position.longitude,d.position.latitude];if(!truckMarker)truckMarker=new maplibregl.Marker({element:truckElement,anchor:'center'}).setLngLat(p).addTo(map);else truckMarker.setLngLat(p);let h=Number(d.gpsHeading);if(!(d.gpsHeadingValid===true&&Number(d.gpsSpeedKmh)>7&&Number.isFinite(h)&&h>=0&&h<=360)&&route.length>1){let n=0,best=Infinity;route.forEach((q,i)=>{const v=(q.latitude-d.position.latitude)**2+(q.longitude-d.position.longitude)**2;if(v<best){best=v;n=i;}});if(n<route.length-1)h=bearingBetween(d.position,route[n+1]);}if(Number.isFinite(h))lastHeading=h;if(d.isDriving){map.easeTo({center:p,zoom:17.2,pitch:58,bearing:lastHeading,duration:lastDriving?450:700});truckElement.style.transform='rotate(0deg)';}else truckElement.style.transform='rotate('+lastHeading+'deg)';}else if(truckMarker){truckMarker.remove();truckMarker=null;}
+ lastDriving=!!d.isDriving;
+}
+map.on('load',()=>{addRouteLayers();window.ReactNativeWebView&&window.ReactNativeWebView.postMessage('TRUCKNAV_MAP_READY');});
+map.on('error',e=>{if(e&&e.error)console.log('MapLibre:',e.error.message);});
+window.TruckNavMap={center:function(p){if(p&&Number.isFinite(p.latitude)&&Number.isFinite(p.longitude))map.easeTo({center:[p.longitude,p.latitude],zoom:17.2,pitch:lastDriving?58:0,duration:500});},fit:function(points){const a=(points||[]).filter(p=>Number.isFinite(p.latitude)&&Number.isFinite(p.longitude));if(a.length>1){const b=new maplibregl.LngLatBounds();a.forEach(p=>b.extend([p.longitude,p.latitude]));map.fitBounds(b,{padding:{top:55,bottom:55,left:45,right:45},maxZoom:15,duration:600,pitch:0});}},update:update};
 })();
 </script></body></html>`;
 
@@ -230,7 +224,7 @@ function simplifyNavigationInstruction(rawInstruction: string, maneuver: any = {
   if (!instruction) return 'Condu înainte.';
 
   // Ieșirea din sensul giratoriu trebuie să reflecte exact traseul calculat.
-  const roundabout = /sens giratoriu|giratoriu|roundabout|rotary/.test(instruction.toLowerCase());
+  const roundabout = /sens giratoriu|giratoriu|roundabout|rotary/.test(instruction.toLowerCase()) || [26, 27, 28].includes(Number(maneuver?.type));
   if (roundabout) {
     const rawExit = Number(
       maneuver?.roundabout_exit_count ??
@@ -314,6 +308,8 @@ export default function App() {
   const announcedStepRef = useRef<number>(-1);
     const destinationCoordsRef = useRef<Coordinates | null>(null);
   const offRouteCountRef = useRef(0);
+  const offRouteAnnouncedRef = useRef(false);
+  const isOffRouteRef = useRef(false);
   const lastGpsAccuracyRef = useRef(100);
   const lastRouteRecalcRef = useRef(0);
   const routeRequestRef = useRef(false);
@@ -393,13 +389,19 @@ const [showDrivingTimes, setShowDrivingTimes] = useState(false);
   useEffect(() => {
     if (!isDriving || !position || routeCoords.length < 2 || !destinationCoordsRef.current) return;
     const latestPosition = lastGpsFixRef.current || position;
-    if (Date.now() - lastGpsFixTimestampRef.current > 10000 || lastGpsAccuracyRef.current > 45) return;
+    if (Date.now() - lastGpsFixTimestampRef.current > 10000 || lastGpsAccuracyRef.current > 75) return;
     const nearestDistance = distanceToRouteMeters(latestPosition, routeCoords);
-    if (nearestDistance > 32) offRouteCountRef.current += 1;
-    else offRouteCountRef.current = 0;
+    if (nearestDistance > 45) offRouteCountRef.current += 1;
+    else if (!isOffRouteRef.current) offRouteCountRef.current = 0;
     if (offRouteCountRef.current >= 2 && Date.now() - lastRouteRecalcRef.current >= 5000) {
       offRouteCountRef.current = 0;
       lastRouteRecalcRef.current = Date.now();
+      isOffRouteRef.current = true;
+      if (!offRouteAnnouncedRef.current) {
+        offRouteAnnouncedRef.current = true;
+        NativeModules.DrivingTracking?.stopSpeech?.();
+        void speakNavigation('Ai ieșit de pe traseu. Recalculez ruta pentru camion.');
+      }
       const rerouteOrigin = latestPosition;
       if (routeRequestRef.current) pendingRouteRecalcRef.current = true;
       else void calculateRoute(destinationCoordsRef.current, 0, rerouteOrigin);
@@ -460,7 +462,7 @@ const [showDrivingTimes, setShowDrivingTimes] = useState(false);
   }
 
   useEffect(() => {
-    if (!isDriving || !position || routeSteps.length === 0 || routeCoords.length < 2) return;
+    if (!isDriving || isOffRouteRef.current || !position || routeSteps.length === 0 || routeCoords.length < 2) return;
     const currentProgress = routeProgressMeters(position, routeCoords);
     let nextIndex = activeStepIndex;
     while (nextIndex < routeSteps.length - 1) {
@@ -504,7 +506,10 @@ const [showDrivingTimes, setShowDrivingTimes] = useState(false);
       }
       // Anunțuri scurte, pe distanța rămasă de-a lungul traseului, nu în linie dreaptă.
       const stages = [
+        {key: '1500', limit: 1500, prefix: 'Atenție, în aproximativ un kilometru și jumătate: '},
+        {key: '1000', limit: 1000, prefix: 'Atenție, în aproximativ un kilometru: '},
         {key: '500', limit: 500, prefix: 'Atenție, în aproximativ 500 de metri: '},
+        {key: '150', limit: 150, prefix: 'Atenție, în aproximativ 150 de metri: '},
       ];
       const nextStage = previousDistance === undefined
         ? [...stages].reverse().find(stage => distance <= stage.limit)
@@ -1123,6 +1128,8 @@ const [showDrivingTimes, setShowDrivingTimes] = useState(false);
       setSelectedRouteIndex(chosenIndex);
       const chosen = options[chosenIndex];
       destinationCoordsRef.current = target;
+      isOffRouteRef.current = false;
+      offRouteAnnouncedRef.current = false;
       setRouteCoords(chosen.coords);
       setRouteSummary(chosen.summary);
       setRouteInstructions(chosen.instructions);
@@ -1223,6 +1230,8 @@ const [showDrivingTimes, setShowDrivingTimes] = useState(false);
     setActiveStepIndex(0);
     announcedStepRef.current = -1;
     offRouteCountRef.current = 0;
+    offRouteAnnouncedRef.current = false;
+    isOffRouteRef.current = false;
     lastRouteRecalcRef.current = 0;
     lastRoadDataFetchAtRef.current = 0;
     lastRoadDataFetchPositionRef.current = null;
@@ -1274,6 +1283,8 @@ const [showDrivingTimes, setShowDrivingTimes] = useState(false);
     setRouteOptions([]);
     setSelectedRouteIndex(0);
     destinationCoordsRef.current = null;
+    offRouteAnnouncedRef.current = false;
+    isOffRouteRef.current = false;
     setRouteSummary('');
     setRouteInstructions([]);
     setRouteSteps([]);
