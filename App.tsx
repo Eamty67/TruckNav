@@ -1321,16 +1321,9 @@ const [showDrivingTimes, setShowDrivingTimes] = useState(false);
     lastRoadDataFetchPositionRef.current = null;
     setIsDriving(true);
     setNavigation(true);
-    // Lăsăm layout-ul ecranului complet să se așeze înainte de redimensionarea WebView.
-    // Evităm animațiile WebGL grele exact în momentul pornirii navigării.
-    setTimeout(() => {
-      try {
-        mapRef.current?.injectJavaScript('window.TruckNavMap && window.TruckNavMap.resize(); true;');
-        sendMapCommand('center', lastGpsFixRef.current || position);
-      } catch (error) {
-        console.log('Pregătire hartă navigare:', error);
-      }
-    }, 350);
+    // Nu forțăm resize/jumpTo din WebView la trecerea pe ecran complet.
+    // WebView/MapLibre își adaptează dimensiunea la noul layout; evităm
+    // redimensionarea WebGL imediat după apăsarea START CURSĂ.
   }
 
   function exitFullScreen() {
