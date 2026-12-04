@@ -954,43 +954,19 @@ const [showDrivingTimes, setShowDrivingTimes] = useState(false);
     }
   }
 
-  // Waze-style: încărcăm permanent doar informațiile din jurul poziției GPS curente,
-  // nu trimitem mii de căutări pentru fiecare punct al întregii rute către Overpass.
+  // Date rutiere în două fluxuri independente: semafoarele nu mai depind
+  // de interogarea grea pentru geometria drumurilor și limitele de viteză.
   async function refreshRoadIntelligence(currentPosition: Coordinates, route: Coordinates[]) {
     if (route.length < 2 || roadDataFetchInFlightRef.current) return;
     roadDataFetchInFlightRef.current = true;
-    try {
-      const lat = currentPosition.latitude.toFixed(5);
-      const lon = currentPosition.longitude.toFixed(5);
-      const radius = 9000;
-      const clauses = [
-        `way(around:${radius},${lat},${lon})[highway][maxspeed];`,
-        `way(around:${radius},${lat},${lon})[highway][maxspeed:hgv];`,
-        `node(around:${radius},${lat},${lon})[highway=traffic_signals];`,
-        `node(around:${radius},${lat},${lon})[traffic_signals];`,
-        `node(around:${radius},${lat},${lon})[crossing=traffic_signals];`,
-        `node(around:${radius},${lat},${lon})[traffic_sign];`,
-        `node(around:${radius},${lat},${lon})[traffic_sign:forward];`,
-        `node(around:${radius},${lat},${lon})[traffic_sign:backward];`,
-        `node(around:${radius},${lat},${lon})[maxheight];`,
-        `node(around:${radius},${lat},${lon})[maxweight];`,
-        `node(around:${radius},${lat},${lon})[maxwidth];`,
-        `node(around:${radius},${lat},${lon})[maxspeed];`,
-        `node(around:${radius},${lat},${lon})[hgv];`,
-        `node(around:${radius},${lat},${lon})[highway=stop];`,
-        `node(around:${radius},${lat},${lon})[highway=give_way];`,
-      ].join('');
-      const query = `[out:json][timeout:25];(${clauses});out tags geom;`;
-      // Folosim mai multe instanțe publice Overpass. Dacă una este ocupată sau
-      // indisponibilă, încercăm următoarea fără să pierdem ultima hartă validă.
-      const overpassEndpoints = [
-        OVERPASS_URL,
-        'https://overpass.kumi.systems/api/interpreter',
-        'https://overpass.private.coffee/api/interpreter',
-      ];
-      let data: any = null;
-      let lastOverpassError: any = null;
-      for (const endpoint of overpassEndpoints) {
+    const endpoints = [
+      OVERPASS_URL,
+      'https://overpass.kumi.systems/api/interpreter',
+      'https://overpass.private.coffee/api/interpreter',
+    ];
+    const fetchOverpass = async (query: string) => {
+      let lastError: any = null;
+      for (const endpoint of endpoints) {
         try {
           const response = await fetch(endpoint, {
             method: 'POST',
@@ -998,58 +974,71 @@ const [showDrivingTimes, setShowDrivingTimes] = useState(false);
             body: `data=${encodeURIComponent(query)}`,
           });
           if (!response.ok) throw new Error(`Overpass HTTP ${response.status}`);
-          const candidate = await response.json();
-          if (!Array.isArray(candidate?.elements)) throw new Error('Răspuns Overpass invalid.');
-          data = candidate;
-          break;
-        } catch (endpointError) {
-          lastOverpassError = endpointError;
-        }
+          const json = await response.json();
+          if (!Array.isArray(json?.elements)) throw new Error('Răspuns Overpass invalid.');
+          return json.elements;
+        } catch (error) { lastError = error; }
       }
-      if (!data) throw lastOverpassError || new Error('Toate serverele Overpass sunt indisponibile.');
+      throw lastError || new Error('Serverele Overpass nu sunt disponibile.');
+    };
+    try {
+      const lat = currentPosition.latitude.toFixed(5);
+      const lon = currentPosition.longitude.toFixed(5);
+      const signalRadius = 5000;
+      const roadRadius = 4500;
+      const signalQuery = `[out:json][timeout:18];(
+        node(around:${signalRadius},${lat},${lon})[highway=traffic_signals];
+        node(around:${signalRadius},${lat},${lon})[traffic_signals];
+        node(around:${signalRadius},${lat},${lon})[crossing=traffic_signals];
+      );out body;`;
+      const roadQuery = `[out:json][timeout:22];(
+        way(around:${roadRadius},${lat},${lon})[highway][maxspeed];
+        way(around:${roadRadius},${lat},${lon})[highway][maxspeed:hgv];
+        node(around:${roadRadius},${lat},${lon})[traffic_sign:forward];
+        node(around:${roadRadius},${lat},${lon})[traffic_sign:backward];
+        node(around:${roadRadius},${lat},${lon})[traffic_sign];
+        node(around:${roadRadius},${lat},${lon})[maxheight];
+        node(around:${roadRadius},${lat},${lon})[maxweight];
+        node(around:${roadRadius},${lat},${lon})[maxwidth];
+        node(around:${roadRadius},${lat},${lon})[maxspeed];
+        node(around:${roadRadius},${lat},${lon})[hgv];
+        node(around:${roadRadius},${lat},${lon})[highway=stop];
+        node(around:${roadRadius},${lat},${lon})[highway=give_way];
+      );out tags geom;`;
+      // Cele două solicitări sunt independente: o geometrie mare sau un timeout
+      // la limitele de viteză nu blochează detectarea semafoarelor.
+      const signalPromise = fetchOverpass(signalQuery).catch(error => {
+        console.log('Semafoare OSM indisponibile:', error);
+        return null;
+      });
+      const roadPromise = fetchOverpass(roadQuery).catch(error => {
+        console.log('Indicatoare/limite OSM indisponibile:', error);
+        return null;
+      });
+      const [signalElements, roadElements] = await Promise.all([signalPromise, roadPromise]);
+      if (!signalElements && !roadElements) throw new Error('Niciun flux Overpass nu a răspuns.');
       const currentProgress = routeProgressMeters(currentPosition, route);
       const warnings: RoadWarning[] = [];
       const limits: RoadSpeedLimit[] = [];
-      for (const item of data.elements) {
+      const allNodes = [
+        ...(signalElements || []),
+        ...((roadElements || []).filter((item: any) => item.type === 'node')),
+      ];
+      const seenWarnings = new Set<string>();
+      for (const item of allNodes) {
+        if (item.type !== 'node') continue;
         const tags = item.tags || {};
-        if (item.type === 'way' && Array.isArray(item.geometry)) {
-          const limitKmh = parseSpeedLimitKmh(tags['maxspeed:hgv']) ?? parseSpeedLimitKmh(tags.maxspeed);
-          if (limitKmh !== null) {
-            const geometry = item.geometry.map((p: any) => ({latitude: Number(p.lat), longitude: Number(p.lon)}))
-              .filter((p: Coordinates) => Number.isFinite(p.latitude) && Number.isFinite(p.longitude));
-            if (geometry.length) {
-              // Alegem punctul geometriei cel mai apropiat de GPS, apoi îl verificăm
-              // față de traseu. Astfel evităm compararea fiecărui nod al fiecărui drum
-              // cu toate coordonatele unei rute de sute de kilometri.
-              let closest = geometry[0];
-              let gpsDistance = Infinity;
-              for (const point of geometry) {
-                const d = distanceMeters(point, currentPosition);
-                if (d < gpsDistance) { gpsDistance = d; closest = point; }
-              }
-              const lateral = distanceToRouteMeters(closest, route);
-              const progress = routeProgressMeters(closest, route);
-              if (lateral <= 65 && progress >= currentProgress - 150 && progress <= currentProgress + 4500) {
-                limits.push({
-                  id: 'way-' + String(item.id), coordinates: geometry, limitKmh,
-                  roadName: String(tags.name || tags.ref || (tags.highway ? 'drumul de tip ' + tags.highway : 'drumul curent')),
-                  roadType: String(tags.highway || 'unknown'),
-                  source: tags['maxspeed:hgv'] ? 'maxspeed:hgv' : 'maxspeed',
-                });
-              }
-            }
-          }
-          continue;
-        }
         const point = {latitude: Number(item.lat), longitude: Number(item.lon)};
         if (!Number.isFinite(point.latitude) || !Number.isFinite(point.longitude)) continue;
         const lateral = distanceToRouteMeters(point, route);
         if (lateral > 180) continue;
         const progress = routeProgressMeters(point, route);
         if (progress < currentProgress - 100 || progress > currentProgress + 10000) continue;
-        const raw = String(tags.traffic_sign || '').toLowerCase();
+        const raw = String(tags.traffic_sign || tags['traffic_sign:forward'] || tags['traffic_sign:backward'] || '').toLowerCase();
         const code = raw.replace(/[;,_ ]/g, '');
-        const isSignal = tags.highway === 'traffic_signals' || tags.crossing === 'traffic_signals' || tags.traffic_signals !== undefined;
+        const isSignal = tags.highway === 'traffic_signals' ||
+          tags.crossing === 'traffic_signals' ||
+          tags.traffic_signals !== undefined;
         let title = 'Indicator rutier';
         let announcement = 'Atenție, urmează un indicator rutier. Reduceți viteza și respectați semnalizarea.';
         if (isSignal) {
@@ -1079,33 +1068,64 @@ const [showDrivingTimes, setShowDrivingTimes] = useState(false);
         } else if (tags.hgv === 'no') {
           title = 'Acces interzis camioanelor';
           announcement = 'Atenție, acces interzis camioanelor. Nu continuați pe acel drum.';
-        } else if (tags.traffic_sign) {
-          title = 'Indicator ' + String(tags.traffic_sign).replace(/[_;]/g, ' ');
+        } else if (raw) {
+          title = 'Indicator ' + raw.replace(/[_;]/g, ' ');
           announcement = 'Atenție, urmează indicatorul ' + title + '. Respectați semnalizarea.';
-        } else {
-          continue;
+        } else continue;
+        const id = 'node-' + String(item.id);
+        if (!seenWarnings.has(id)) {
+          seenWarnings.add(id);
+          warnings.push({id, latitude: point.latitude, longitude: point.longitude, kind: isSignal ? 'signal' : 'sign', title, announcement});
         }
-        warnings.push({id: String(item.id), latitude: point.latitude, longitude: point.longitude, kind: isSignal ? 'signal' : 'sign', title, announcement});
       }
-      if (warnings.length) {
-        setRoadWarnings(previous => {
-          const merged = new Map(previous.map(item => [item.id, item]));
-          for (const item of warnings) merged.set(item.id, item);
-          return Array.from(merged.values()).filter(item => distanceToRouteMeters(item, route) <= 120 &&
-            routeProgressMeters(item, route) >= currentProgress - 100 &&
-            routeProgressMeters(item, route) <= currentProgress + 10000);
-        });
+      for (const item of roadElements || []) {
+        if (item.type !== 'way' || !Array.isArray(item.geometry)) continue;
+        const tags = item.tags || {};
+        const limitKmh = parseSpeedLimitKmh(tags['maxspeed:hgv']) ?? parseSpeedLimitKmh(tags.maxspeed);
+        if (limitKmh === null) continue;
+        const geometry = item.geometry.map((p: any) => ({latitude: Number(p.lat), longitude: Number(p.lon)}))
+          .filter((p: Coordinates) => Number.isFinite(p.latitude) && Number.isFinite(p.longitude));
+        if (!geometry.length) continue;
+        let closest = geometry[0], gpsDistance = Infinity;
+        for (const point of geometry) {
+          const distance = distanceMeters(point, currentPosition);
+          if (distance < gpsDistance) { gpsDistance = distance; closest = point; }
+        }
+        const lateral = distanceToRouteMeters(closest, route);
+        const progress = routeProgressMeters(closest, route);
+        if (lateral <= 65 && progress >= currentProgress - 150 && progress <= currentProgress + 4500) {
+          limits.push({
+            id: 'way-' + String(item.id), coordinates: geometry, limitKmh,
+            roadName: String(tags.name || tags.ref || (tags.highway ? 'drumul de tip ' + tags.highway : 'drumul curent')),
+            roadType: String(tags.highway || 'unknown'),
+            source: tags['maxspeed:hgv'] ? 'maxspeed:hgv' : 'maxspeed',
+          });
+        }
       }
+      // Înlocuim datele din coridorul verificat, nu păstrăm semafoare vechi
+      // din porțiuni deja depășite ale traseului.
+      setRoadWarnings(previous => {
+        const merged = new Map(previous.map(item => [item.id, item]));
+        for (const item of warnings) merged.set(item.id, item);
+        return Array.from(merged.values()).filter(item =>
+          distanceToRouteMeters(item, route) <= 120 &&
+          routeProgressMeters(item, route) >= currentProgress - 100 &&
+          routeProgressMeters(item, route) <= currentProgress + 10000);
+      });
       setRoadSpeedLimits(previous => {
         const merged = new Map(previous.map(item => [item.id, item]));
         for (const item of limits) merged.set(item.id, item);
-        return Array.from(merged.values());
+        return Array.from(merged.values()).filter(item => item.coordinates.some(point =>
+          routeProgressMeters(point, route) >= currentProgress - 150 &&
+          routeProgressMeters(point, route) <= currentProgress + 4500));
       });
       setRouteSpeedLimits(limits.length
         ? [limits.length + ' segmente cu limite de viteză identificate în apropierea traseului']
         : ['Limitele de viteză nu sunt disponibile în datele hărții pentru acest sector']);
+      console.log('Date OSM: semafoare/indicatoare găsite=' + warnings.length +
+        ', semafoare brute=' + (signalElements || []).length +
+        ', segmente limită=' + limits.length);
     } catch (error) {
-      // Păstrăm ultima informație validă; o eroare temporară nu dezactivează avertizările deja încărcate.
       console.log('Date rutiere locale indisponibile:', error);
     } finally {
       roadDataFetchInFlightRef.current = false;
