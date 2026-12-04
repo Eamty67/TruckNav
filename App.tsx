@@ -1289,17 +1289,10 @@ const [showDrivingTimes, setShowDrivingTimes] = useState(false);
     lastRoadDataFetchPositionRef.current = null;
     setIsDriving(true);
     setNavigation(true);
-    // Lasă ecranul de navigare să se așeze înainte de redimensionarea WebView/MapLibre.
-    // Evită schimbarea simultană a layout-ului și animația WebGL la apăsarea START CURSĂ.
-    setTimeout(() => {
-      try {
-        mapRef.current?.injectJavaScript('window.TruckNavMap && window.TruckNavMap.resize(); true;');
-        const currentFix = lastGpsFixRef.current || position;
-        if (currentFix) sendMapCommand('center', currentFix);
-      } catch (error) {
-        console.log('Pregătire hartă navigare:', error);
-      }
-    }, 350);
+    // WebView/MapLibre rămâne montat permanent la aceeași dimensiune.
+    // Doar straturile UI se schimbă; nu cerem resize/reinițializare WebGL la START.
+    const currentFix = lastGpsFixRef.current || position;
+    if (currentFix) sendMapCommand('center', currentFix);
   }
 
   function exitFullScreen() {
@@ -1383,7 +1376,7 @@ const [showDrivingTimes, setShowDrivingTimes] = useState(false);
 
   return (
     <View style={styles.container}>
-      <StatusBar hidden={isDriving} />
+      <StatusBar hidden={false} />
       {!isDriving && <View style={styles.header}>
         <Text style={styles.headerTitle}>TRUCK NAV ROMÂNIA</Text>
         <View style={{flexDirection: 'row', gap: 7}}>
@@ -1462,7 +1455,7 @@ const [showDrivingTimes, setShowDrivingTimes] = useState(false);
 
           <WebView
             ref={mapRef}
-            style={isDriving ? styles.mapFullScreen : styles.map}
+            style={styles.map}
             source={{html: MAP_HTML}}
             originWhitelist={['*']}
             javaScriptEnabled
@@ -1565,19 +1558,21 @@ const [showDrivingTimes, setShowDrivingTimes] = useState(false);
 
 const styles = StyleSheet.create({
   container: {flex: 1, backgroundColor: '#101820'},
-  header: {height: 58, backgroundColor: '#142B40', flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingHorizontal: 12},
+  header: {position: 'absolute', top: 0, left: 0, right: 0, zIndex: 5, elevation: 5, height: 58, backgroundColor: '#142B40', flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingHorizontal: 12},
   headerTitle: {color: '#fff', fontSize: 17, fontWeight: 'bold'},
   settingsButton: {backgroundColor: '#34495e', padding: 10, borderRadius: 7},
   buttonText: {color: '#fff', fontWeight: 'bold', textAlign: 'center'},
-  searchPanel: {flexDirection: 'row', padding: 9, backgroundColor: '#203448'},
+  searchPanel: {position: 'absolute', top: 58, left: 0, right: 0, zIndex: 5, elevation: 5, flexDirection: 'row', padding: 9, backgroundColor: '#203448'},
   destinationInput: {flex: 1, backgroundColor: '#fff', color: '#111', borderRadius: 7, paddingHorizontal: 12, height: 47},
   searchButton: {backgroundColor: '#1674C5', marginLeft: 7, paddingHorizontal: 15, justifyContent: 'center', borderRadius: 7},
-  favorites: {maxHeight: 44, backgroundColor: '#172C3E', paddingHorizontal: 6},
+  favorites: {position: 'absolute', top: 114, left: 0, right: 0, zIndex: 5, elevation: 5, maxHeight: 44, backgroundColor: '#172C3E', paddingHorizontal: 6},
   favoriteItem: {flexDirection: 'row', alignItems: 'center', backgroundColor: '#31485C', borderRadius: 16, margin: 5, paddingLeft: 10},
   favoriteText: {color: '#fff', fontSize: 12},
   favoriteRemove: {color: '#ffaaaa', fontSize: 18, paddingHorizontal: 5},
-  map: {flex: 1},
-  mapFullScreen: {flex: 1, width: '100%'},
+  // WebView-ul hărții rămâne permanent pe tot ecranul. Ecranele de previzualizare
+  // și navigare sunt straturi deasupra lui; apăsarea START nu redimensionează WebView/GL.
+  map: {position: 'absolute', top: 0, right: 0, bottom: 0, left: 0, zIndex: 0, backgroundColor: '#101820'},
+  mapFullScreen: {position: 'absolute', top: 0, right: 0, bottom: 0, left: 0, zIndex: 0},
   truckMarker: {backgroundColor: '#FFFFFF', borderColor: '#075BFF', borderWidth: 2, borderRadius: 22, width: 46, height: 46, alignItems: 'center', justifyContent: 'center', elevation: 8},
   truckMarkerText: {fontSize: 27},
   attribution: {position: 'absolute', left: 7, bottom: 166, backgroundColor: 'rgba(255,255,255,0.8)', paddingHorizontal: 5, paddingVertical: 2, borderRadius: 3},
@@ -1610,7 +1605,7 @@ const styles = StyleSheet.create({
   blueButton: {backgroundColor: '#1674C5', padding: 12, borderRadius: 8, marginTop: 6},
   gpsButton: {backgroundColor: '#fff', padding: 13, borderRadius: 30, elevation: 5},
   gpsText: {color: '#1674C5', fontWeight: 'bold', fontSize: 16},
-  bottomPanel: {backgroundColor: '#142B40', padding: 10},
+  bottomPanel: {position: 'absolute', left: 0, right: 0, bottom: 0, zIndex: 5, elevation: 5, maxHeight: '48%', backgroundColor: '#142B40', padding: 10},
   status: {color: '#43D17D', fontWeight: 'bold', fontSize: 15, textAlign: 'center'},
   truckInfo: {color: '#fff', fontSize: 11, textAlign: 'center', marginVertical: 5, lineHeight: 16},
   routeSummary: {color: '#8fd4ff', textAlign: 'center', fontWeight: 'bold', marginBottom: 4},
