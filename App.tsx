@@ -21,7 +21,7 @@ type SavedDestination = {id: string; name: string};
 type SpeedCamera = {id: string; latitude: number; longitude: number; maxspeed?: string};
 type RoadWarning = {id: string; latitude: number; longitude: number; kind: 'signal' | 'sign'; title: string; announcement: string};
 type RoadSpeedLimit = {id: string; coordinates: Coordinates[]; limitKmh: number; roadName: string; roadType: string; source: string};
-type RouteOption = {id: string; label: string; coords: Coordinates[]; summary: string; instructions: string[]; steps: RouteStep[]};
+type RouteOption = {id: string; label: string; coords: Coordinates[]; summary: string; durationMinutes: number; instructions: string[]; steps: RouteStep[]};
 type RouteStep = {instruction: string; coordinate: Coordinates};
 
 const INITIAL_REGION = {
@@ -190,6 +190,18 @@ function sampleRouteByDistance(points: Coordinates[], intervalMeters: number, ma
   if (samples.length < maxSamples && distanceMeters(samples[samples.length - 1], last) > 40) samples.push(last);
   return samples;
 }
+function maneuverTurnAngle(points: Coordinates[], maneuver: any): number | null {
+  if (points.length < 3) return null;
+  const rawStart = Number(maneuver?.begin_shape_index);
+  const rawEnd = Number(maneuver?.end_shape_index);
+  if (!Number.isFinite(rawStart) || !Number.isFinite(rawEnd)) return null;
+  const start = Math.max(1, Math.min(points.length - 2, Math.floor(rawStart)));
+  const end = Math.max(start, Math.min(points.length - 2, Math.floor(rawEnd)));
+  const incoming = bearingBetween(points[start - 1], points[start]);
+  const outgoing = bearingBetween(points[end], points[end + 1]);
+  return ((outgoing - incoming + 540) % 360) - 180;
+}
+
 function buildRouteOption(trip: any, index: number): RouteOption | null {
   if (!Array.isArray(trip?.legs) || !trip.legs.length) return null;
   const coords: Coordinates[] = [];
@@ -200,7 +212,7 @@ function buildRouteOption(trip: any, index: number): RouteOption | null {
     coords.push(...points);
     (leg.maneuvers || []).forEach((m: any) => {
       if (!m.instruction) return;
-      const instruction = simplifyNavigationInstruction(String(m.instruction), m);
+      const instruction = simplifyNavigationInstruction(String(m.instruction), m, points);
       instructions.push(instruction);
       const ix = Number(m.begin_shape_index ?? m.end_shape_index ?? 0);
       const coordinate = points[Math.max(0, Math.min(points.length - 1, ix))];
@@ -215,14 +227,22 @@ function buildRouteOption(trip: any, index: number): RouteOption | null {
     label: index === 0 ? 'TRASEU 1 · RECOMANDAT' : 'TRASEU ' + (index + 1),
     coords: valid,
     summary: Number(summary.length || 0).toFixed(1) + ' km · ' + Math.round(Number(summary.time || 0) / 60) + ' min',
+    durationMinutes: Math.max(1, Math.round(Number(summary.time || 0) / 60)),
     instructions,
     steps,
   };
 }
 
-function simplifyNavigationInstruction(rawInstruction: string, maneuver: any = {}): string {
+function simplifyNavigationInstruction(rawInstruction: string, maneuver: any = {}, shape: Coordinates[] = []): string {
   let instruction = String(rawInstruction || '').trim();
   if (!instruction) return 'Condu înainte.';
+
+  // Verificăm geometria traseului pentru a elimina comenzile false de virare.
+  const turnAngle = maneuverTurnAngle(shape, maneuver);
+  if (turnAngle !== null && Math.abs(turnAngle) < 27 &&
+      /stânga|stanga|left|dreapta|right|slight|u-turn|întoarce|intoarce/i.test(instruction)) {
+    return 'Condu înainte.';
+  }
 
   // Ieșirea din sensul giratoriu trebuie să reflecte exact traseul calculat.
   const roundabout = /sens giratoriu|giratoriu|roundabout|rotary/.test(instruction.toLowerCase()) || [26, 27, 28].includes(Number(maneuver?.type));
@@ -271,6 +291,17 @@ function simplifyNavigationInstruction(rawInstruction: string, maneuver: any = {
     return 'Urmează drumul indicat de traseu.';
   }
   return instruction.replace(/\s+([,.;])/g, '$1').trim();
+}
+
+function formatArrivalTime(durationMinutes: number, now: number = Date.now()): string {
+  return new Date(now + Math.max(0, durationMinutes) * 60000)
+    .toLocaleTimeString('ro-RO', {hour: '2-digit', minute: '2-digit'});
+}
+function formatRemainingDuration(durationMinutes: number): string {
+  const minutes = Math.max(0, Math.round(durationMinutes));
+  const hours = Math.floor(minutes / 60);
+  const rest = minutes % 60;
+  return hours > 0 ? hours + ' h ' + rest + ' min' : rest + ' min';
 }
 
 function navigationArrow(instruction: string): string {
@@ -336,6 +367,11 @@ function sendMapCommand(command: 'center' | 'fit' | 'update', payload: any) {
   const [selectedRouteIndex, setSelectedRouteIndex] = useState(0);
   const [loading, setLoading] = useState(false);
   const [navigation, setNavigation] = useState(false);
+  useEffect(() => {
+    if (!navigation) return;
+    const timer = setInterval(() => setEtaNow(Date.now()), 30000);
+    return () => clearInterval(timer);
+  }, [navigation]);
   const [isDriving, setIsDriving] = useState(false);
   const [gpsHeading, setGpsHeading] = useState(0);
   const [gpsHeadingValid, setGpsHeadingValid] = useState(false);
@@ -343,6 +379,7 @@ function sendMapCommand(command: 'center' | 'fit' | 'update', payload: any) {
     const [voiceEnabled, setVoiceEnabled] = useState(true);
 const [showDrivingTimes, setShowDrivingTimes] = useState(false);
   const [routeSummary, setRouteSummary] = useState('');
+  const [etaNow, setEtaNow] = useState(Date.now());
   const [routeInstructions, setRouteInstructions] = useState<string[]>([]);
   const [routeSteps, setRouteSteps] = useState<RouteStep[]>([]);
   const [activeStepIndex, setActiveStepIndex] = useState(0);
@@ -1455,6 +1492,11 @@ const [showDrivingTimes, setShowDrivingTimes] = useState(false);
               <Text style={styles.speedPanelUnit}>km/h GPS</Text>
             </View>
           </View>}
+          {isDriving && routeOptions[selectedRouteIndex] && <View style={styles.etaBottomBar}>
+            <Text style={styles.etaBottomLabel}>SOSIRE ESTIMATĂ</Text>
+            <Text style={styles.etaBottomTime}>{formatArrivalTime(routeOptions[selectedRouteIndex].durationMinutes, etaNow)}</Text>
+            <Text style={styles.etaBottomRemaining}>în {formatRemainingDuration(routeOptions[selectedRouteIndex].durationMinutes)} · {routeOptions[selectedRouteIndex].label}</Text>
+          </View>}
           {isDriving && <TouchableOpacity style={styles.stopTripButton} onPress={stopNavigation}>
             <Text style={styles.buttonText}>OPREȘTE CURSA</Text>
           </TouchableOpacity>}
@@ -1466,7 +1508,7 @@ const [showDrivingTimes, setShowDrivingTimes] = useState(false);
               {'\n'}GREUTATE: {truck.weight} t | AXE: {truck.axles}
             </Text>
             {navigation && <Text style={styles.routeSummary}>{routeSummary}</Text>}
-            {routeOptions.length > 0 && <ScrollView horizontal showsHorizontalScrollIndicator={false} style={{marginVertical:5}}>{routeOptions.map((option,index)=><TouchableOpacity key={option.id} onPress={()=>selectRoute(index)} style={{backgroundColor:selectedRouteIndex===index?'#16864A':'#34495e',padding:9,borderRadius:8,marginRight:7}}><Text style={styles.buttonText}>{option.label}</Text><Text style={{color:'#fff',fontSize:11,textAlign:'center'}}>{option.summary}</Text></TouchableOpacity>)}</ScrollView>}
+            {routeOptions.length > 0 && <ScrollView horizontal showsHorizontalScrollIndicator={false} style={{marginVertical:5}}>{routeOptions.map((option,index)=><TouchableOpacity key={option.id} onPress={()=>selectRoute(index)} style={{backgroundColor:selectedRouteIndex===index?'#16864A':'#34495e',padding:9,borderRadius:8,marginRight:7}}><Text style={styles.buttonText}>{option.label}</Text><Text style={{color:'#fff',fontSize:11,textAlign:'center'}}>{option.summary}</Text><Text style={{color:'#9fffc1',fontSize:11,fontWeight:'bold',textAlign:'center',marginTop:3}}>SOSIRE {formatArrivalTime(option.durationMinutes,etaNow)} · {formatRemainingDuration(option.durationMinutes)}</Text></TouchableOpacity>)}</ScrollView>}
             {navigation && routeSpeedLimits.length > 0 && (
               <Text style={styles.speedInfo}>{routeSpeedLimits[0]}</Text>
             )}
@@ -1535,6 +1577,10 @@ const styles = StyleSheet.create({
   previewButtonCompact: {backgroundColor: '#34495e', paddingHorizontal: 6, paddingVertical: 2, borderRadius: 5},
   routeChoicesCompact: {maxHeight: 22, marginTop: 3},
   routeChoiceCompact: {minWidth: 22, paddingHorizontal: 6, paddingVertical: 2, borderRadius: 4, marginRight: 4},
+  etaBottomBar: {position: 'absolute', bottom: 82, left: 12, right: 12, minHeight: 58, backgroundColor: 'rgba(12,35,51,0.96)', borderColor: '#55df91', borderWidth: 1.5, borderRadius: 12, paddingVertical: 6, paddingHorizontal: 12, alignItems: 'center', elevation: 10},
+  etaBottomLabel: {color: '#c6e7d5', fontSize: 9, fontWeight: 'bold'},
+  etaBottomTime: {color: '#ffffff', fontSize: 25, fontWeight: 'bold', lineHeight: 29},
+  etaBottomRemaining: {color: '#8ff0b6', fontSize: 10, fontWeight: 'bold'},
   stopTripButton: {position: 'absolute', bottom: 22, left: 18, right: 18, backgroundColor: '#B83232', padding: 16, borderRadius: 12, elevation: 8},
   blueButton: {backgroundColor: '#1674C5', padding: 12, borderRadius: 8, marginTop: 6},
   gpsButton: {backgroundColor: '#fff', padding: 13, borderRadius: 30, elevation: 5},
