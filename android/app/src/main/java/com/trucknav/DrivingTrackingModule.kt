@@ -29,6 +29,7 @@ class DrivingTrackingModule(private val context: ReactApplicationContext) : Reac
   @Volatile private var speechReady = false
   @Volatile private var speechInitError: String? = null
   private val pendingSpeech = java.util.concurrent.ConcurrentLinkedQueue<Pair<String, Promise>>()
+  private val activeSpeechPromises = java.util.concurrent.ConcurrentHashMap<String, Promise>()
 
   init {
     context.addActivityEventListener(this)
@@ -66,6 +67,19 @@ class DrivingTrackingModule(private val context: ReactApplicationContext) : Reac
             .build()
         )
         engine.setSpeechRate(1.0f)
+        engine.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
+          override fun onStart(utteranceId: String?) {}
+          override fun onDone(utteranceId: String?) {
+            if (utteranceId != null) activeSpeechPromises.remove(utteranceId)?.resolve(true)
+          }
+          @Deprecated("Deprecated in Java")
+          override fun onError(utteranceId: String?) {
+            if (utteranceId != null) activeSpeechPromises.remove(utteranceId)?.reject("TTS_PLAYBACK", "Anunțul vocal nu a putut fi redat complet.")
+          }
+          override fun onError(utteranceId: String?, errorCode: Int) {
+            if (utteranceId != null) activeSpeechPromises.remove(utteranceId)?.reject("TTS_PLAYBACK", "Redarea anunțului vocal a eșuat.")
+          }
+        })
         speechReady = true
         speechInitError = null
         while (true) {
@@ -121,12 +135,17 @@ class DrivingTrackingModule(private val context: ReactApplicationContext) : Reac
   override fun onNewIntent(intent: Intent) {}
 
   private fun speakNow(engine: TextToSpeech, text: String, promise: Promise) {
+    val utteranceId = "trucknav-${java.util.UUID.randomUUID()}"
     try {
-      // Navigația trebuie să rostească imediat instrucțiunea nouă, fără coadă întârziată.
-      val result = engine.speak(text, TextToSpeech.QUEUE_FLUSH, null, "trucknav-${System.currentTimeMillis()}")
-      if (result == TextToSpeech.SUCCESS) promise.resolve(true)
-      else promise.reject("TTS_SPEAK", "Telefonul nu a putut reda instrucțiunea vocală.")
+      // QUEUE_ADD păstrează ordinea și nu întrerupe anunțul aflat în redare.
+      activeSpeechPromises[utteranceId] = promise
+      val result = engine.speak(text, TextToSpeech.QUEUE_ADD, null, utteranceId)
+      if (result != TextToSpeech.SUCCESS) {
+        activeSpeechPromises.remove(utteranceId)
+        promise.reject("TTS_SPEAK", "Telefonul nu a putut pune anunțul vocal în coadă.")
+      }
     } catch (e: Exception) {
+      activeSpeechPromises.remove(utteranceId)
       promise.reject("TTS_ERROR", e)
     }
   }
@@ -151,12 +170,16 @@ class DrivingTrackingModule(private val context: ReactApplicationContext) : Reac
   @ReactMethod
   fun stopSpeech() {
     try { speechEngine?.stop() } catch (_: Exception) {}
+    activeSpeechPromises.values.forEach { it.resolve(false) }
+    activeSpeechPromises.clear()
   }
 
   override fun invalidate() {
     try { speechEngine?.stop(); speechEngine?.shutdown() } catch (_: Exception) {}
     speechEngine = null
     speechReady = false
+    activeSpeechPromises.values.forEach { it.reject("TTS_DESTROYED", "Motorul vocal a fost oprit.") }
+    activeSpeechPromises.clear()
     while (true) { val item = pendingSpeech.poll() ?: break; item.second.reject("TTS_DESTROYED", "Motorul vocal a fost oprit.") }
     super.invalidate()
   }
