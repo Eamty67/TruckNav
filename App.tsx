@@ -1247,9 +1247,7 @@ const [showDrivingTimes, setShowDrivingTimes] = useState(false);
       const rawTrips = [data?.trip, ...(Array.isArray(data?.alternates) ? data.alternates.map((item: any) => item?.trip || item) : [])];
       const options = rawTrips.map((trip: any, index: number) => buildRouteOption(trip, index)).filter((option: RouteOption | null): option is RouteOption => option !== null).slice(0, 3);
       if (!options.length) throw new Error('Valhalla nu a returnat un traseu valid pentru camion.');
-      setRouteOptions(options);
       const chosenIndex = Math.max(0, Math.min(options.length - 1, Math.floor(preferredRouteIndex)));
-      setSelectedRouteIndex(chosenIndex);
       const chosen = options[chosenIndex];
       if (isDriving && targetOverride) {
         const startGap = distanceMeters(chosen.coords[0], latestOrigin);
@@ -1258,6 +1256,8 @@ const [showDrivingTimes, setShowDrivingTimes] = useState(false);
           throw new Error('Motorul de rutare nu a pornit traseul din poziția GPS actuală a camionului. Păstrez destinația și voi încerca din nou cu următorul fix GPS.');
         }
       }
+      setRouteOptions(options);
+      setSelectedRouteIndex(chosenIndex);
       destinationCoordsRef.current = target;
       isOffRouteRef.current = false;
       offRouteAnnouncedRef.current = false;
