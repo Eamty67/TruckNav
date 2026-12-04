@@ -197,8 +197,16 @@ function maneuverTurnAngle(points: Coordinates[], maneuver: any): number | null 
   if (!Number.isFinite(rawStart) || !Number.isFinite(rawEnd)) return null;
   const start = Math.max(1, Math.min(points.length - 2, Math.floor(rawStart)));
   const end = Math.max(start, Math.min(points.length - 2, Math.floor(rawEnd)));
-  const incoming = bearingBetween(points[start - 1], points[start]);
-  const outgoing = bearingBetween(points[end], points[end + 1]);
+  const bearing = (a: Coordinates, b: Coordinates) => {
+    const rad = Math.PI / 180;
+    const lat1 = a.latitude * rad;
+    const lat2 = b.latitude * rad;
+    const dLon = (b.longitude - a.longitude) * rad;
+    return (Math.atan2(Math.sin(dLon) * Math.cos(lat2),
+      Math.cos(lat1) * Math.sin(lat2) - Math.sin(lat1) * Math.cos(lat2) * Math.cos(dLon)) * 180 / Math.PI + 360) % 360;
+  };
+  const incoming = bearing(points[start - 1], points[start]);
+  const outgoing = bearing(points[end], points[end + 1]);
   return ((outgoing - incoming + 540) % 360) - 180;
 }
 
