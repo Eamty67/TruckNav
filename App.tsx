@@ -1504,6 +1504,9 @@ const [showDrivingTimes, setShowDrivingTimes] = useState(false);
             <Text style={styles.etaBottomLabel}>SOSIRE ESTIMATĂ</Text>
             <Text style={styles.etaBottomTime}>{formatArrivalTime(routeOptions[selectedRouteIndex].durationMinutes, etaNow)}</Text>
             <Text style={styles.etaBottomRemaining}>în {formatRemainingDuration(routeOptions[selectedRouteIndex].durationMinutes)} · {routeOptions[selectedRouteIndex].label}</Text>
+            <ScrollView horizontal showsHorizontalScrollIndicator={false} style={{maxHeight:18,marginTop:3}}>
+              {routeOptions.map((option,index)=><Text key={option.id} style={{color:'#ffffff',fontSize:10,fontWeight:'bold',marginHorizontal:7}}>RUTA {index+1}: {formatArrivalTime(option.durationMinutes,etaNow)}</Text>)}
+            </ScrollView>
           </View>}
           {isDriving && <TouchableOpacity style={styles.stopTripButton} onPress={stopNavigation}>
             <Text style={styles.buttonText}>OPREȘTE CURSA</Text>
