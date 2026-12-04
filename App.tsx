@@ -788,6 +788,47 @@ const [showDrivingTimes, setShowDrivingTimes] = useState(false);
     }
   }
 
+  async function enableBackgroundOperation() {
+    if (Platform.OS !== 'android') return;
+    try {
+      let fine = await PermissionsAndroid.check(PermissionsAndroid.PERMISSIONS.ACCESS_FINE_LOCATION);
+      if (!fine) {
+        const result = await PermissionsAndroid.request(PermissionsAndroid.PERMISSIONS.ACCESS_FINE_LOCATION);
+        fine = result === PermissionsAndroid.RESULTS.GRANTED;
+      }
+      if (!fine) {
+        Alert.alert('Permisiune GPS necesară', 'Acordă accesul la locație pentru ca TruckNav să poată urmări traseul.');
+        return;
+      }
+
+      let background = await PermissionsAndroid.check(PermissionsAndroid.PERMISSIONS.ACCESS_BACKGROUND_LOCATION);
+      if (!background) {
+        const result = await PermissionsAndroid.request(PermissionsAndroid.PERMISSIONS.ACCESS_BACKGROUND_LOCATION);
+        background = result === PermissionsAndroid.RESULTS.GRANTED;
+      }
+      if (!background) {
+        Alert.alert(
+          'Permite locația în fundal',
+          'În pagina de setări TruckNav, intră la Permisiuni → Locație și selectează „Permite tot timpul”. Apoi revino în aplicație.',
+          [
+            {text: 'Mai târziu', style: 'cancel'},
+            {text: 'Deschide setările', onPress: () => NativeModules.DrivingTracking?.openAppSettings?.()},
+          ],
+        );
+        return;
+      }
+
+      await NativeModules.DrivingTracking?.requestBatteryOptimizationExemption?.();
+      await NativeModules.DrivingTracking?.start?.();
+      Alert.alert(
+        'Funcționare în fundal configurată',
+        'Serviciul GPS TruckNav rulează ca serviciu Android în prim-plan. Acceptă și solicitarea sistemului pentru eliminarea optimizării bateriei. Android poate totuși opri serviciile în anumite situații.',
+      );
+    } catch (error: any) {
+      Alert.alert('Configurare incompletă', error?.message || 'Nu am putut activa toate permisiunile. Verifică setările Android.');
+    }
+  }
+
   async function requestGPS() {
     if (watchRef.current !== null) {
       Geolocation.clearWatch(watchRef.current);
@@ -1393,6 +1434,11 @@ const [showDrivingTimes, setShowDrivingTimes] = useState(false);
         <DrivingTimes onBack={() => setShowDrivingTimes(false)} gpsSpeedKmh={gpsSpeedKmh} gpsTimestamp={gpsTimestamp} />
       ) : showSettings ? (
         <ScrollView style={styles.settings} keyboardShouldPersistTaps="handled">
+          <Text style={styles.sectionTitle}>FUNCȚIONARE GPS ÎN FUNDAL</Text>
+          <TouchableOpacity style={styles.blueButton} onPress={enableBackgroundOperation}>
+            <Text style={styles.buttonText}>📍 ACTIVEAZĂ PERMISIUNILE PENTRU FUNDAL</Text>
+          </TouchableOpacity>
+          <Text style={styles.helpText}>Acordă locația „Permite tot timpul” și elimină optimizarea bateriei pentru TruckNav. Serviciul GPS rulează cu notificare permanentă; Android păstrează controlul final și îl poate opri în situații excepționale. Pentru funcționare stabilă, nu folosi „Forțează oprirea”.</Text>
           <Text style={styles.sectionTitle}>SUNET NAVIGARE</Text>
           <TouchableOpacity style={[styles.soundToggle, voiceEnabled ? styles.soundOn : styles.soundOff]} onPress={toggleVoice}>
             <Text style={styles.buttonText}>{voiceEnabled ? '🔊 SUNET ACTIVAT · APASĂ PENTRU OPRIRE' : '🔇 SUNET DEZACTIVAT · APASĂ PENTRU PORNIRE'}</Text>
