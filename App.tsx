@@ -7,7 +7,6 @@ import {
 import {WebView} from 'react-native-webview';
 import Geolocation from '@react-native-community/geolocation';
 import AsyncStorage from '@react-native-async-storage/async-storage';
-import DrivingTimes from './DrivingTimes';
 
 type Coordinates = {latitude: number; longitude: number};
 type TruckSettings = {
@@ -78,7 +77,7 @@ function update(d){
  clearMarkers(cameraMarkers);(d.speedCameras||[]).forEach(c=>{const e=document.createElement('div');e.className='camera-marker';cameraMarkers.push(new maplibregl.Marker({element:e}).setLngLat([c.longitude,c.latitude]).setPopup(popup('Cameră radar fixă OSM'+(c.maxspeed?' · '+c.maxspeed:''))).addTo(map));});
  clearMarkers(warningMarkers);(d.roadWarnings||[]).forEach(w=>{const e=document.createElement('div');if(w.kind==='signal'){e.className='signal-marker';e.innerHTML='<i style="background:#ff2525"></i><i style="background:#ffd21f"></i><i style="background:#20d45a"></i>';}else{e.className='warning-marker';let bg='#f59e0b',sym='!';const t=String(w.title||'').toLowerCase();if(/stop/.test(t)){bg='#dc2626';sym='STOP';}else if(/cedează|cedeaza/.test(t)){bg='#facc15';sym='▼';}else if(/interzis/.test(t)){bg='#dc2626';sym='−';}else if(/prioritate/.test(t)){bg='#2563eb';sym='◇';}else if(/viteză|viteza/.test(t)){bg='#fff';sym='50';e.style.color='#dc2626';}e.style.background=bg;e.textContent=sym;}warningMarkers.push(new maplibregl.Marker({element:e}).setLngLat([w.longitude,w.latitude]).setPopup(popup((w.kind==='signal'?'SEMAFOR: ':'INDICATOR: ')+String(w.title||''))).addTo(map));});
  if(route.length>1){const end=route[route.length-1];if(destinationMarker)destinationMarker.remove();const e=document.createElement('div');e.style.cssText='width:18px;height:18px;border-radius:50% 50% 50% 0;background:#e53935;border:3px solid white;transform:rotate(-45deg);box-shadow:0 2px 5px #333';destinationMarker=new maplibregl.Marker({element:e,anchor:'bottom'}).setLngLat([end.longitude,end.latitude]).setPopup(popup('Destinație')).addTo(map);}else if(destinationMarker){destinationMarker.remove();destinationMarker=null;}
- if(d.position){const p=[d.position.longitude,d.position.latitude];if(!truckMarker)truckMarker=new maplibregl.Marker({element:truckElement,anchor:'center'}).setLngLat(p).addTo(map);else truckMarker.setLngLat(p);const routeHeading=routeBearingAt(d.position,route),gpsHeading=Number(d.gpsHeading),gpsHeadingUsable=d.gpsHeadingValid===true&&Number(d.gpsSpeedKmh)>7&&Number.isFinite(gpsHeading)&&gpsHeading>=0&&gpsHeading<=360,h=Number.isFinite(routeHeading)?routeHeading:(gpsHeadingUsable?gpsHeading:lastHeading);if(Number.isFinite(h))lastHeading=h;if(d.isDriving){map.easeTo({center:p,zoom:17.2,pitch:0,bearing:lastHeading,duration:lastDriving?450:700});truckInner.style.transform='rotate(0deg)';}else{truckInner.style.transform='rotate(0deg)';map.easeTo({center:p,zoom:16.5,pitch:0,bearing:0,duration:500});}}else if(truckMarker){truckMarker.remove();truckMarker=null;}
+ if(d.position){const p=[d.position.longitude,d.position.latitude];if(!truckMarker)truckMarker=new maplibregl.Marker({element:truckElement,anchor:'center'}).setLngLat(p).addTo(map);else truckMarker.setLngLat(p);const routeHeading=routeBearingAt(d.position,route),gpsHeading=Number(d.gpsHeading),gpsHeadingUsable=d.gpsHeadingValid===true&&Number(d.gpsSpeedKmh)>7&&Number.isFinite(gpsHeading)&&gpsHeading>=0&&gpsHeading<=360,h=Number.isFinite(routeHeading)?routeHeading:(gpsHeadingUsable?gpsHeading:lastHeading);if(Number.isFinite(h))lastHeading=h;truckInner.style.transform='rotate('+lastHeading+'deg)';if(d.isDriving){map.easeTo({center:p,zoom:17.2,pitch:0,bearing:0,duration:lastDriving?450:700});}else{map.easeTo({center:p,zoom:16.5,pitch:0,bearing:0,duration:500});}}else if(truckMarker){truckMarker.remove();truckMarker=null;}
  lastDriving=!!d.isDriving;
 }
 map.on('load',()=>{addRouteLayers();window.ReactNativeWebView&&window.ReactNativeWebView.postMessage('TRUCKNAV_MAP_READY');});
@@ -413,7 +412,6 @@ function sendMapCommand(command: 'center' | 'fit' | 'update', payload: any) {
   const [gpsHeadingValid, setGpsHeadingValid] = useState(false);
   const [showSettings, setShowSettings] = useState(false);
     const [voiceEnabled, setVoiceEnabled] = useState(true);
-const [showDrivingTimes, setShowDrivingTimes] = useState(false);
   const [routeSummary, setRouteSummary] = useState('');
   const [etaNow, setEtaNow] = useState(Date.now());
   const [routeInstructions, setRouteInstructions] = useState<string[]>([]);
@@ -463,11 +461,11 @@ const [showDrivingTimes, setShowDrivingTimes] = useState(false);
   useEffect(() => {
     if (!isDriving || !position || routeCoords.length < 2 || !destinationCoordsRef.current) return;
     const latestPosition = lastGpsFixRef.current || position;
-    if (Date.now() - lastGpsFixTimestampRef.current > 10000 || lastGpsAccuracyRef.current > 75) return;
+    if (Date.now() - lastGpsFixTimestampRef.current > 15000 || lastGpsAccuracyRef.current > 100) return;
     const nearestDistance = distanceToRouteMeters(latestPosition, routeCoords);
     // 35 m detectează mai repede intrarea pe un drum paralel, fără a reacționa
     // la abateri GPS mici; sunt cerute două poziții consecutive valide.
-    if (nearestDistance > 25) offRouteCountRef.current += 1;
+    if (nearestDistance > 35) offRouteCountRef.current += 1;
     else if (!isOffRouteRef.current) offRouteCountRef.current = 0;
     if (offRouteCountRef.current >= 2 && Date.now() - lastRouteRecalcRef.current >= 5000) {
       offRouteCountRef.current = 0;
@@ -1181,7 +1179,7 @@ const [showDrivingTimes, setShowDrivingTimes] = useState(false);
       // În timpul cursei acceptăm numai fixul GPS curent și precis. Nu pornim o rută nouă
       // din coordonatele vechi salvate la începutul cursei sau la prima abatere.
       const gpsAgeMs = Date.now() - lastGpsFixTimestampRef.current;
-      const freshGpsAvailable = !!lastGpsFixRef.current && gpsAgeMs >= 0 && gpsAgeMs <= 10000 && lastGpsAccuracyRef.current <= 75;
+      const freshGpsAvailable = !!lastGpsFixRef.current && gpsAgeMs >= 0 && gpsAgeMs <= 15000 && lastGpsAccuracyRef.current <= 100;
       if (isDriving && !freshGpsAvailable) {
         throw new Error('Aștept o poziție GPS proaspătă și precisă. Ruta nu va fi recalculată dintr-o poziție veche.');
       }
@@ -1468,18 +1466,13 @@ const [showDrivingTimes, setShowDrivingTimes] = useState(false);
       {!isDriving && <View style={styles.header}>
         <Text style={styles.headerTitle}>TRUCK NAV ROMÂNIA</Text>
         <View style={{flexDirection: 'row', gap: 7}}>
-          <TouchableOpacity style={styles.settingsButton} onPress={() => {setShowDrivingTimes(!showDrivingTimes); setShowSettings(false);}}>
-            <Text style={styles.buttonText}>⏱ TIMPI</Text>
-          </TouchableOpacity>
-          {!showDrivingTimes && <TouchableOpacity style={styles.settingsButton} onPress={() => setShowSettings(!showSettings)}>
+          <TouchableOpacity style={styles.settingsButton} onPress={() => setShowSettings(!showSettings)}>
             <Text style={styles.buttonText}>⚙ SETĂRI</Text>
-          </TouchableOpacity>}
+          </TouchableOpacity>
         </View>
       </View>}
 
-      {showDrivingTimes ? (
-        <DrivingTimes onBack={() => setShowDrivingTimes(false)} gpsSpeedKmh={gpsSpeedKmh} gpsTimestamp={gpsTimestamp} />
-      ) : showSettings ? (
+      {showSettings ? (
         <ScrollView style={styles.settings} keyboardShouldPersistTaps="handled">
           <Text style={styles.sectionTitle}>FUNCȚIONARE GPS ÎN FUNDAL</Text>
           <TouchableOpacity style={styles.blueButton} onPress={enableBackgroundOperation}>
