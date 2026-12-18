@@ -425,7 +425,8 @@ function sendMapCommand(command: 'center' | 'fit' | 'update', payload: any) {
   const lastWarningDistancesRef = useRef<Map<string, number>>(new Map());
   const [roadSpeedLimits, setRoadSpeedLimits] = useState<RoadSpeedLimit[]>([]);
   const activeSpeedLimitRef = useRef<string>('');
-  const announcedUpcomingSpeedRef = useRef<Set<string>>(new Set());
+  const announcedRoadLimitRef = useRef<string>('');
+  const pendingRoadLimitAnnouncementRef = useRef<{key: string; limitKmh: number; startProgress: number} | null>(null);
   const lastSpeedAlertBucketRef = useRef<number>(0);
   const [activeSpeedLimit, setActiveSpeedLimit] = useState<RoadSpeedLimit | null>(null);
   const [routeSpeedLimits, setRouteSpeedLimits] = useState<string[]>([]);
@@ -638,72 +639,48 @@ function sendMapCommand(command: 'center' | 'fit' | 'update', payload: any) {
     if (!isDriving || !position || routeCoords.length < 2) return;
     const currentProgress = routeProgressMeters(position, routeCoords);
     let nearest: {record: RoadSpeedLimit; distance: number} | null = null;
-
     for (const record of roadSpeedLimits) {
       if (!record.coordinates || record.coordinates.length < 1) continue;
       if (distanceToRouteMeters(record.coordinates[0], routeCoords) > 130) continue;
       const distance = distanceToRouteMeters(position, record.coordinates);
       if (distance <= 180 && (!nearest || distance < nearest.distance)) nearest = {record, distance};
     }
-
-    const roadTypeLabel = (type: string, name: string) => {
-      const t = String(type || '').toLowerCase();
-      if (/motorway/.test(t)) return 'autostradă';
-      if (/trunk/.test(t)) return 'drum expres';
-      if (/primary/.test(t)) return 'drum național';
-      if (/secondary/.test(t)) return 'drum județean';
-      if (/tertiary/.test(t)) return 'drum secundar';
-      if (/residential|living_street|unclassified/.test(t)) return 'drum local';
-      return name || 'drumul curent';
-    };
-
-    // Anunțăm schimbarea limitei înainte de intrarea pe segment, inclusiv 50 -> 90.
-    if (nearest) {
-      let upcoming: {record: RoadSpeedLimit; remaining: number} | null = null;
-      for (const record of roadSpeedLimits) {
-        if (!record.coordinates || record.coordinates.length < 1) continue;
-        if (distanceToRouteMeters(record.coordinates[0], routeCoords) > 85) continue;
-        const remaining = routeProgressMeters(record.coordinates[0], routeCoords) - currentProgress;
-        if (remaining < 80 || remaining > 1200) continue;
-        if (record.limitKmh === nearest.record.limitKmh && record.roadType === nearest.record.roadType) continue;
-        if (!upcoming || remaining < upcoming.remaining) upcoming = {record, remaining};
-      }
-      if (upcoming) {
-        const key = String(upcoming.record.roadName || '') + ':' + String(upcoming.record.roadType || '') + ':' + upcoming.record.limitKmh;
-        if (!announcedUpcomingSpeedRef.current.has(key)) {
-          announcedUpcomingSpeedRef.current.add(key);
-          const typeLabel = roadTypeLabel(upcoming.record.roadType, upcoming.record.roadName);
-          speakNavigation('Atenție, în aproximativ un kilometru urmează ' + typeLabel +
-            ', cu limita maximă de viteză de ' + upcoming.record.limitKmh + ' kilometri pe oră.');
-        }
-      }
-    }
-
     if (!nearest) {
       if (activeSpeedLimitRef.current) {
         activeSpeedLimitRef.current = '';
         lastSpeedAlertBucketRef.current = 0;
         setActiveSpeedLimit(null);
       }
+      pendingRoadLimitAnnouncementRef.current = null;
       return;
     }
-
     const record = nearest.record;
-    const roadLabel = roadTypeLabel(record.roadType, record.roadName);
     const roadKey = String(record.roadName || '') + ':' + String(record.roadType || '') + ':' + record.limitKmh;
     if (activeSpeedLimitRef.current !== roadKey) {
       activeSpeedLimitRef.current = roadKey;
       lastSpeedAlertBucketRef.current = 0;
       setActiveSpeedLimit(record);
-      // Dacă limita a fost deja anunțată cu 1 km înainte, nu repetăm la intrarea pe segment.
-      if (!announcedUpcomingSpeedRef.current.has(roadKey)) {
-        announcedUpcomingSpeedRef.current.add(roadKey);
-        speakNavigation('Intri pe ' + roadLabel + '. Limita maximă de viteză este ' +
-          record.limitKmh + ' kilometri pe oră.');
+      // Prima limită se anunță după identificarea intrării pe drum.
+      // La schimbare, așteptăm minimum 500 m parcurși pe noul segment.
+      if (!announcedRoadLimitRef.current) {
+        announcedRoadLimitRef.current = roadKey;
+        pendingRoadLimitAnnouncementRef.current = null;
+        speakNavigation('Te afli pe un drum unde limita maximă de viteză este de ' + record.limitKmh + ' kilometri pe oră.');
+      } else if (announcedRoadLimitRef.current !== roadKey) {
+        pendingRoadLimitAnnouncementRef.current = {key: roadKey, limitKmh: record.limitKmh, startProgress: currentProgress};
       }
-      return;
+    } else {
+      setActiveSpeedLimit(record);
     }
-
+    const pending = pendingRoadLimitAnnouncementRef.current;
+    if (pending && pending.key === roadKey && currentProgress - pending.startProgress >= 500) {
+      if (announcedRoadLimitRef.current !== pending.key) {
+        announcedRoadLimitRef.current = pending.key;
+        speakNavigation('Te afli pe un drum unde limita maximă de viteză este de ' + pending.limitKmh + ' kilometri pe oră.');
+      }
+      pendingRoadLimitAnnouncementRef.current = null;
+    }
+    // Avertizările de depășire a vitezei rămân active.
     const speed = Number(gpsSpeedKmh ?? 0);
     const excess = speed - record.limitKmh;
     if (excess < 5) {
@@ -714,11 +691,9 @@ function sendMapCommand(command: 'center' | 'fit' | 'update', payload: any) {
     if (bucket > lastSpeedAlertBucketRef.current) {
       lastSpeedAlertBucketRef.current = bucket;
       if (bucket === 55) {
-        speakNavigation('Atenție! Ai depășit limita maximă admisă cu peste 50 de kilometri pe oră. Limita este ' +
-          record.limitKmh + ' kilometri pe oră.');
+        speakNavigation('Atenție! Ai depășit limita maximă admisă cu peste 50 de kilometri pe oră. Limita este ' + record.limitKmh + ' kilometri pe oră.');
       } else {
-        speakNavigation('Atenție! Ai depășit limita maximă admisă cu ' + bucket +
-          ' kilometri. Limita este ' + record.limitKmh + ' kilometri pe oră.');
+        speakNavigation('Atenție! Ai depășit limita maximă admisă cu ' + bucket + ' kilometri. Limita este ' + record.limitKmh + ' kilometri pe oră.');
       }
     } else if (bucket < lastSpeedAlertBucketRef.current) {
       lastSpeedAlertBucketRef.current = bucket;
@@ -1264,7 +1239,7 @@ function sendMapCommand(command: 'center' | 'fit' | 'update', payload: any) {
       setActiveStepIndex(0);
       announcedStepRef.current = -1;
       announcedWarningsRef.current.clear();
-      announcedUpcomingSpeedRef.current.clear();
+      announcedRoadLimitRef.current = ''; pendingRoadLimitAnnouncementRef.current = null;
     passedWarningsRef.current.clear();
     lastWarningDistancesRef.current.clear();
       offRouteCountRef.current = 0;
@@ -1337,7 +1312,7 @@ function sendMapCommand(command: 'center' | 'fit' | 'update', payload: any) {
     setActiveStepIndex(0);
     announcedStepRef.current = -1;
     announcedWarningsRef.current.clear();
-    announcedUpcomingSpeedRef.current.clear();
+    announcedRoadLimitRef.current = ''; pendingRoadLimitAnnouncementRef.current = null;
     passedWarningsRef.current.clear();
     lastWarningDistancesRef.current.clear();
     loadSpeedCameras(option.coords);
