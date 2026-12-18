@@ -47,14 +47,22 @@ html,body,#map{height:100%;width:100%;margin:0;padding:0;background:#dce7ed;over
 <script src="https://unpkg.com/maplibre-gl@5.6.1/dist/maplibre-gl.js"></script><script>
 (function(){
 if(!window.maplibregl){window.ReactNativeWebView&&window.ReactNativeWebView.postMessage('TRUCKNAV_MAP_ERROR:MapLibre nu s-a încărcat');return;}
-const map=new maplibregl.Map({container:'map',style:'https://tiles.openfreemap.org/styles/liberty',center:[26.1025,44.4268],zoom:7,pitch:0,bearing:0,attributionControl:true,renderWorldCopies:false,antialias:true});
+const map=new maplibregl.Map({container:'map',style:'https://tiles.openfreemap.org/styles/liberty',center:[26.1025,44.4268],zoom:7,pitch:48,bearing:0,attributionControl:true,renderWorldCopies:false,antialias:true});
 map.addControl(new maplibregl.NavigationControl({showCompass:false,showZoom:false}),'top-right');
-let truckMarker=null,destinationMarker=null,cameraMarkers=[],warningMarkers=[],lastDriving=false,lastHeading=0;
+let truckMarker=null,destinationMarker=null,cameraMarkers=[],warningMarkers=[],lastDriving=false,lastHeading=0,showRadars=true,view3D=true,mapMode='standard';
 const truckElement=document.createElement('div');truckElement.className='truck-marker';truckElement.innerHTML='<div class="truck-inner"><svg viewBox="0 0 54 88" xmlns="http://www.w3.org/2000/svg"><ellipse cx="27" cy="46" rx="22" ry="39" fill="#101820" opacity=".28"/><rect x="11" y="31" width="32" height="51" rx="5" fill="#dce3e9" stroke="#263746" stroke-width="2.5"/><rect x="14" y="35" width="26" height="43" rx="3" fill="#f8fafc" stroke="#8795a1" stroke-width="1.4"/><path d="M17 42H37 M17 49H37 M17 56H37 M17 63H37 M17 70H37" stroke="#b4c0ca" stroke-width="1.2"/><path d="M18 37V76 M36 37V76" stroke="#d0d8df" stroke-width="1"/><rect x="6" y="39" width="5" height="16" rx="2" fill="#17212b"/><rect x="43" y="39" width="5" height="16" rx="2" fill="#17212b"/><rect x="6" y="65" width="5" height="10" rx="2" fill="#17212b"/><rect x="43" y="65" width="5" height="10" rx="2" fill="#17212b"/><path d="M12 30V20Q12 8 21 5Q27 2 33 5Q42 8 42 20V30L39 35H15Z" fill="#0868b9" stroke="#123a5b" stroke-width="2.5"/><path d="M17 13Q27 6 37 13L39 23H15Z" fill="#a9e3fa" stroke="#164d75" stroke-width="1.7"/><path d="M14 24H40L42 31H12Z" fill="#074b82" stroke="#123a5b" stroke-width="1.5"/><rect x="15" y="7" width="7" height="3" rx="1.5" fill="#fff2b0"/><rect x="32" y="7" width="7" height="3" rx="1.5" fill="#fff2b0"/><rect x="15" y="80" width="8" height="3" rx="1" fill="#e53935"/><rect x="31" y="80" width="8" height="3" rx="1" fill="#e53935"/><path d="M27 1L22 7H32Z" fill="#ffe082" stroke="#263746" stroke-width="1"/></svg></div>';
 const truckInner=truckElement.firstElementChild;
 function clearMarkers(list){list.forEach(m=>m.remove());list.length=0;}
 function popup(t){return new maplibregl.Popup({offset:12,maxWidth:'220px'}).setText(String(t||''));}
 function routeFeature(points){return {type:'FeatureCollection',features:points.length>1?[{type:'Feature',properties:{},geometry:{type:'LineString',coordinates:points.map(p=>[p.longitude,p.latitude])}}]:[]};}
+function addMapExplorerLayers(){
+ const style=map.getStyle(),sources=style&&style.sources||{};
+ if(!map.getSource('trucknav-satellite'))map.addSource('trucknav-satellite',{type:'raster',tiles:['https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}'],tileSize:256,attribution:'Tiles © Esri'});
+ if(!map.getLayer('trucknav-satellite-layer')){const firstSymbol=(style.layers||[]).find(l=>l.type==='symbol');map.addLayer({id:'trucknav-satellite-layer',type:'raster',source:'trucknav-satellite',layout:{visibility:mapMode==='satellite'?'visible':'none'},paint:{'raster-opacity':1}},firstSymbol&&firstSymbol.id);}
+ const vectorId=Object.keys(sources).find(id=>sources[id]&&sources[id].type==='vector');
+ if(vectorId&&!map.getLayer('trucknav-3d-buildings')){const before=(style.layers||[]).find(l=>l.type==='symbol');map.addLayer({id:'trucknav-3d-buildings',source:vectorId,'source-layer':'building',type:'fill-extrusion',minzoom:14,filter:['all',['has','render_height']],paint:{'fill-extrusion-color':['coalesce',['get','render_color'],'#b8c5d0'],'fill-extrusion-height':['to-number',['get','render_height']],'fill-extrusion-base':['coalesce',['to-number',['get','render_min_height']],0],'fill-extrusion-opacity':0.82}},before&&before.id);}
+ if(map.getLayer('trucknav-3d-buildings'))map.setLayoutProperty('trucknav-3d-buildings','visibility',view3D?'visible':'none');
+}
 function addRouteLayers(){if(!map.getSource('trucknav-route'))map.addSource('trucknav-route',{type:'geojson',data:routeFeature([])});if(!map.getLayer('trucknav-route-shadow'))map.addLayer({id:'trucknav-route-shadow',type:'line',source:'trucknav-route',layout:{'line-cap':'round','line-join':'round'},paint:{'line-color':'#092d59','line-width':['interpolate',['linear'],['zoom'],14,13,16,21,18,27],'line-opacity':.72,'line-blur':1.2}});if(!map.getLayer('trucknav-route-casing'))map.addLayer({id:'trucknav-route-casing',type:'line',source:'trucknav-route',layout:{'line-cap':'round','line-join':'round'},paint:{'line-color':'#f8fff9','line-width':['interpolate',['linear'],['zoom'],14,11,16,19,18,25],'line-opacity':.98}});if(!map.getLayer('trucknav-route-line'))map.addLayer({id:'trucknav-route-line',type:'line',source:'trucknav-route',layout:{'line-cap':'round','line-join':'round'},paint:{'line-color':'#1769ff','line-width':['interpolate',['linear'],['zoom'],14,7,16,14,18,19],'line-opacity':.99}});if(!map.getLayer('trucknav-route-center'))map.addLayer({id:'trucknav-route-center',type:'line',source:'trucknav-route',layout:{'line-cap':'round','line-join':'round'},paint:{'line-color':'#eafff0','line-width':1.6,'line-opacity':.82,'line-dasharray':[2,3]}});}
 function bearingBetween(a,b){const r=Math.PI/180,x=a.latitude*r,y=b.latitude*r,d=(b.longitude-a.longitude)*r;return (Math.atan2(Math.sin(d)*Math.cos(y),Math.cos(x)*Math.sin(y)-Math.sin(x)*Math.cos(y)*Math.cos(d))*180/Math.PI+360)%360;}
 function routeBearingAt(position,points){
@@ -70,17 +78,21 @@ function routeBearingAt(position,points){
  return bestBearing;
 }
 function update(d){
+ if(d.showRadars!==undefined)showRadars=!!d.showRadars;
+ if(d.view3D!==undefined)view3D=!!d.view3D;
+ if(d.mapMode)mapMode=d.mapMode;
+ if(map.isStyleLoaded()){addMapExplorerLayers();if(map.getLayer('trucknav-satellite-layer'))map.setLayoutProperty('trucknav-satellite-layer','visibility',mapMode==='satellite'?'visible':'none');if(map.getLayer('trucknav-3d-buildings'))map.setLayoutProperty('trucknav-3d-buildings','visibility',view3D?'visible':'none');}
  const route=d.routeCoords||[];
  if(map.isStyleLoaded()){addRouteLayers();map.getSource('trucknav-route').setData(routeFeature(route));}else map.once('load',()=>{addRouteLayers();map.getSource('trucknav-route').setData(routeFeature(route));});
- clearMarkers(cameraMarkers);(d.speedCameras||[]).forEach(c=>{const e=document.createElement('div');e.className='camera-marker';cameraMarkers.push(new maplibregl.Marker({element:e}).setLngLat([c.longitude,c.latitude]).setPopup(popup('Cameră radar fixă OSM'+(c.maxspeed?' · '+c.maxspeed:''))).addTo(map));});
+ clearMarkers(cameraMarkers);(showRadars?(d.speedCameras||[]):[]).forEach(c=>{const e=document.createElement('div');e.className='camera-marker';cameraMarkers.push(new maplibregl.Marker({element:e}).setLngLat([c.longitude,c.latitude]).setPopup(popup('Cameră radar fixă OSM'+(c.maxspeed?' · '+c.maxspeed:''))).addTo(map));});
  clearMarkers(warningMarkers);(d.roadWarnings||[]).forEach(w=>{const e=document.createElement('div');if(w.kind==='signal'){e.className='signal-marker';e.innerHTML='<i style="background:#ff2525"></i><i style="background:#ffd21f"></i><i style="background:#20d45a"></i>';}else{e.className='warning-marker';let bg='#f59e0b',sym='!';const t=String(w.title||'').toLowerCase();if(/stop/.test(t)){bg='#dc2626';sym='STOP';}else if(/cedează|cedeaza/.test(t)){bg='#facc15';sym='▼';}else if(/interzis/.test(t)){bg='#dc2626';sym='−';}else if(/prioritate/.test(t)){bg='#2563eb';sym='◇';}else if(/viteză|viteza/.test(t)){bg='#fff';sym='50';e.style.color='#dc2626';}e.style.background=bg;e.textContent=sym;}warningMarkers.push(new maplibregl.Marker({element:e}).setLngLat([w.longitude,w.latitude]).setPopup(popup((w.kind==='signal'?'SEMAFOR: ':'INDICATOR: ')+String(w.title||''))).addTo(map));});
  if(route.length>1){const end=route[route.length-1];if(destinationMarker)destinationMarker.remove();const e=document.createElement('div');e.style.cssText='width:18px;height:18px;border-radius:50% 50% 50% 0;background:#e53935;border:3px solid white;transform:rotate(-45deg);box-shadow:0 2px 5px #333';destinationMarker=new maplibregl.Marker({element:e,anchor:'bottom'}).setLngLat([end.longitude,end.latitude]).setPopup(popup('Destinație')).addTo(map);}else if(destinationMarker){destinationMarker.remove();destinationMarker=null;}
- if(d.position){const p=[d.position.longitude,d.position.latitude];if(!truckMarker)truckMarker=new maplibregl.Marker({element:truckElement,anchor:'center'}).setLngLat(p).addTo(map);else truckMarker.setLngLat(p);const routeHeading=routeBearingAt(d.position,route),gpsHeading=Number(d.gpsHeading),gpsHeadingUsable=d.gpsHeadingValid===true&&Number(d.gpsSpeedKmh)>7&&Number.isFinite(gpsHeading)&&gpsHeading>=0&&gpsHeading<=360,h=Number.isFinite(routeHeading)?routeHeading:(gpsHeadingUsable?gpsHeading:lastHeading);if(Number.isFinite(h))lastHeading=h;truckInner.style.transform='rotate('+lastHeading+'deg)';if(d.isDriving){map.easeTo({center:p,zoom:17.2,pitch:0,bearing:0,duration:lastDriving?450:700});}else{map.easeTo({center:p,zoom:16.5,pitch:0,bearing:0,duration:500});}}else if(truckMarker){truckMarker.remove();truckMarker=null;}
+ if(d.position){const p=[d.position.longitude,d.position.latitude];if(!truckMarker)truckMarker=new maplibregl.Marker({element:truckElement,anchor:'center'}).setLngLat(p).addTo(map);else truckMarker.setLngLat(p);const routeHeading=routeBearingAt(d.position,route),gpsHeading=Number(d.gpsHeading),gpsHeadingUsable=d.gpsHeadingValid===true&&Number(d.gpsSpeedKmh)>7&&Number.isFinite(gpsHeading)&&gpsHeading>=0&&gpsHeading<=360,h=Number.isFinite(routeHeading)?routeHeading:(gpsHeadingUsable?gpsHeading:lastHeading);if(Number.isFinite(h))lastHeading=h;truckInner.style.transform='rotate('+lastHeading+'deg)';if(d.isDriving){map.easeTo({center:p,zoom:17.2,pitch:view3D?55:0,bearing:view3D?lastHeading:0,duration:lastDriving?450:700});}else{map.easeTo({center:p,zoom:16.5,pitch:view3D?45:0,bearing:0,duration:500});}}else if(truckMarker){truckMarker.remove();truckMarker=null;}
  lastDriving=!!d.isDriving;
 }
-map.on('load',()=>{addRouteLayers();window.ReactNativeWebView&&window.ReactNativeWebView.postMessage('TRUCKNAV_MAP_READY');});
+map.on('load',()=>{addMapExplorerLayers();addRouteLayers();window.ReactNativeWebView&&window.ReactNativeWebView.postMessage('TRUCKNAV_MAP_READY');});
 map.on('error',e=>{if(e&&e.error)console.log('MapLibre:',e.error.message);});
-window.TruckNavMap={center:function(p){if(p&&Number.isFinite(p.latitude)&&Number.isFinite(p.longitude))map.easeTo({center:[p.longitude,p.latitude],zoom:17.2,pitch:0,duration:500});},fit:function(points){const a=(points||[]).filter(p=>Number.isFinite(p.latitude)&&Number.isFinite(p.longitude));if(a.length>1){const b=new maplibregl.LngLatBounds();a.forEach(p=>b.extend([p.longitude,p.latitude]));map.fitBounds(b,{padding:{top:55,bottom:55,left:45,right:45},maxZoom:15,duration:600,pitch:0});}},update:update};
+window.TruckNavMap={setMode:function(mode){mapMode=mode==='satellite'?'satellite':'standard';if(map.isStyleLoaded()){addMapExplorerLayers();map.setLayoutProperty('trucknav-satellite-layer','visibility',mapMode==='satellite'?'visible':'none');}},set3D:function(enabled){view3D=!!enabled;if(map.isStyleLoaded()){addMapExplorerLayers();if(map.getLayer('trucknav-3d-buildings'))map.setLayoutProperty('trucknav-3d-buildings','visibility',view3D?'visible':'none');map.easeTo({pitch:view3D?52:0,duration:450});}},setRadars:function(enabled){showRadars=!!enabled;},center:function(p){if(p&&Number.isFinite(p.latitude)&&Number.isFinite(p.longitude))map.easeTo({center:[p.longitude,p.latitude],zoom:17.2,pitch:0,duration:500});},fit:function(points){const a=(points||[]).filter(p=>Number.isFinite(p.latitude)&&Number.isFinite(p.longitude));if(a.length>1){const b=new maplibregl.LngLatBounds();a.forEach(p=>b.extend([p.longitude,p.latitude]));map.fitBounds(b,{padding:{top:55,bottom:55,left:45,right:45},maxZoom:15,duration:600,pitch:0});}},update:update};
 })();
 </script></body></html>`;
 
@@ -385,7 +397,7 @@ export default function App() {
   const lastRoadDataFetchAtRef = useRef(0);
   const lastRoadDataFetchPositionRef = useRef<Coordinates | null>(null);
   const roadDataFetchInFlightRef = useRef(false);
-function sendMapCommand(command: 'center' | 'fit' | 'update', payload: any) {
+function sendMapCommand(command: 'center' | 'fit' | 'update' | 'setMode' | 'set3D' | 'setRadars', payload: any) {
     mapRef.current?.injectJavaScript(`window.TruckNavMap && window.TruckNavMap.${command}(${JSON.stringify(payload)}); true;`);
   }
 
@@ -409,6 +421,9 @@ function sendMapCommand(command: 'center' | 'fit' | 'update', payload: any) {
   const [gpsHeading, setGpsHeading] = useState(0);
   const [gpsHeadingValid, setGpsHeadingValid] = useState(false);
   const [showSettings, setShowSettings] = useState(false);
+  const [mapMode, setMapMode] = useState<'standard' | 'satellite'>('standard');
+  const [view3D, setView3D] = useState(true);
+  const [showRadars, setShowRadars] = useState(true);
     const [voiceEnabled, setVoiceEnabled] = useState(true);
   const [routeSummary, setRouteSummary] = useState('');
   const [etaNow, setEtaNow] = useState(Date.now());
@@ -434,9 +449,9 @@ function sendMapCommand(command: 'center' | 'fit' | 'update', payload: any) {
   const [truck, setTruck] = useState<TruckSettings>({
     height: '4.00',
     width: '2.55',
-    length: '16.50',
-    weight: '40',
-    axles: '5',
+    length: '8.50',
+    weight: '5',
+    axles: '2',
   });
 
   useEffect(() => {
@@ -448,8 +463,8 @@ function sendMapCommand(command: 'center' | 'fit' | 'update', payload: any) {
   }, []);
 
   useEffect(() => {
-    if (mapReady) sendMapCommand('update', {position, routeCoords, speedCameras, roadWarnings, isDriving, gpsHeading, gpsHeadingValid, gpsSpeedKmh});
-  }, [mapReady, position, routeCoords, speedCameras, roadWarnings, isDriving, gpsHeading, gpsHeadingValid, gpsSpeedKmh, gpsTimestamp]);
+    if (mapReady) sendMapCommand('update', {position, routeCoords, speedCameras, roadWarnings, isDriving, gpsHeading, gpsHeadingValid, gpsSpeedKmh, mapMode, view3D, showRadars});
+  }, [mapReady, position, routeCoords, speedCameras, roadWarnings, isDriving, gpsHeading, gpsHeadingValid, gpsSpeedKmh, gpsTimestamp, mapMode, view3D, showRadars]);
 
   useEffect(() => {
     if (mapReady && position && routeCoords.length < 2) {
@@ -722,7 +737,7 @@ function sendMapCommand(command: 'center' | 'fit' | 'update', payload: any) {
         AsyncStorage.getItem('voice_enabled'),
       ]);
       await AsyncStorage.removeItem('here_api_key');
-      if (savedTruck) setTruck({...truck, ...JSON.parse(savedTruck)});
+      if (savedTruck) { const parsed = JSON.parse(savedTruck); if (parsed.length === '16.50' && parsed.weight === '40' && parsed.axles === '5') { parsed.length = '8.50'; parsed.weight = '5'; parsed.axles = '2'; await AsyncStorage.setItem('truck_settings', JSON.stringify(parsed)); } setTruck({...truck, ...parsed}); }
       if (savedPlaces) setSavedDestinations(JSON.parse(savedPlaces));
       if (savedVoice !== null) setVoiceEnabled(savedVoice === 'true');
     } catch (error) {
@@ -1534,6 +1549,11 @@ function sendMapCommand(command: 'center' | 'fit' | 'update', payload: any) {
               <Text style={styles.gpsText}>◎ GPS</Text>
             </TouchableOpacity>
           </View>
+          <View style={[styles.mapExplorerControls, isDriving && {top: 245}]}>
+            <TouchableOpacity style={[styles.mapExplorerButton, view3D && styles.mapExplorerButtonActive]} onPress={() => {const next=!view3D;setView3D(next);sendMapCommand('set3D',next);}}><Text style={styles.mapExplorerButtonText}>{view3D?'3D':'2D'}</Text></TouchableOpacity>
+            <TouchableOpacity style={[styles.mapExplorerButton, mapMode==='satellite' && styles.mapExplorerButtonActive]} onPress={() => {const next=mapMode==='standard'?'satellite':'standard';setMapMode(next);sendMapCommand('setMode',next);}}><Text style={styles.mapExplorerButtonText}>{mapMode==='satellite'?'SAT':'HARTĂ'}</Text></TouchableOpacity>
+            <TouchableOpacity style={[styles.mapExplorerButton, showRadars && styles.mapExplorerButtonRadar]} onPress={() => {const next=!showRadars;setShowRadars(next);sendMapCommand('update',{position,routeCoords,speedCameras,roadWarnings,isDriving,gpsHeading,gpsHeadingValid,gpsSpeedKmh,mapMode,view3D,showRadars:next});}}><Text style={styles.mapExplorerButtonText}>{showRadars?'RADAR ON':'RADAR OFF'}</Text></TouchableOpacity>
+          </View>
 
           {isDriving && <View style={styles.navigationTop}>
             <View style={styles.navigationDirection}>
@@ -1641,6 +1661,11 @@ const styles = StyleSheet.create({
   attributionText: {fontSize: 9, color: '#222'},
   gpsButtonContainer: {position: 'absolute', right: 14, top: 125},
   gpsButtonDriving: {top: 18},
+  mapExplorerControls: {position: 'absolute', right: 14, top: 178, zIndex: 6, elevation: 8, gap: 7},
+  mapExplorerButton: {minWidth: 62, paddingHorizontal: 9, paddingVertical: 9, borderRadius: 9, backgroundColor: 'rgba(17,35,51,0.94)', borderWidth: 1, borderColor: '#dce8f1', alignItems: 'center'},
+  mapExplorerButtonActive: {backgroundColor: '#0877c9', borderColor: '#8bd5ff'},
+  mapExplorerButtonRadar: {backgroundColor: '#b32635', borderColor: '#ffb2b8'},
+  mapExplorerButtonText: {color: '#fff', fontSize: 10, fontWeight: '900'},
   navigationTop: {position: 'absolute', top: 7, left: 7, width: 230, maxWidth: '70%', backgroundColor: 'rgba(20,43,64,0.92)', padding: 5, borderRadius: 8, elevation: 8},
   speedPanel: {position: 'absolute', top: 72, right: 10, width: 116, backgroundColor: 'rgba(12,25,36,0.94)', borderColor: '#ffffff', borderWidth: 1, borderRadius: 12, paddingVertical: 8, paddingHorizontal: 7, elevation: 9, alignItems: 'center'},
   speedPanelCell: {alignItems: 'center', width: '100%'} ,
