@@ -39,7 +39,7 @@ const MAP_HTML = `<!DOCTYPE html>
 <link href="https://unpkg.com/maplibre-gl@5.6.1/dist/maplibre-gl.css" rel="stylesheet">
 <style>
 html,body,#map{height:100%;width:100%;margin:0;padding:0;background:#dce7ed;overflow:hidden}.maplibregl-ctrl-attrib{font-size:10px}.maplibregl-ctrl-logo{display:none}
-.truck-marker{width:54px;height:88px;filter:drop-shadow(0 3px 5px rgba(0,0,0,.65))}.truck-marker .truck-inner{width:100%;height:100%;display:block;transform-origin:50% 50%}.truck-marker svg{width:100%;height:100%;display:block}
+.truck-marker{width:72px;height:132px;filter:drop-shadow(0 5px 7px rgba(0,0,0,.62));pointer-events:none}.truck-marker .truck-inner{width:100%;height:100%;display:block;transform-origin:50% 50%;will-change:transform}.truck-marker svg{width:100%;height:100%;display:block;overflow:visible}
 .camera-marker{width:17px;height:17px;border-radius:50%;background:#e11d48;border:3px solid white;box-shadow:0 2px 6px #222}
 .warning-marker{width:34px;height:34px;border:3px solid #fff;border-radius:50%;display:flex;align-items:center;justify-content:center;font-size:16px;font-weight:900;color:#fff;box-shadow:0 2px 7px #111}
 .signal-marker{width:22px;height:54px;padding:4px 3px;border:2px solid #fff;border-radius:8px;background:#202833;box-shadow:0 2px 7px #111;display:flex;flex-direction:column;align-items:center;justify-content:space-around}.signal-marker i{display:block;width:13px;height:13px;border-radius:50%;border:1px solid #fff}
@@ -50,7 +50,7 @@ if(!window.maplibregl){window.ReactNativeWebView&&window.ReactNativeWebView.post
 const map=new maplibregl.Map({container:'map',style:'https://tiles.openfreemap.org/styles/liberty',center:[26.1025,44.4268],zoom:7,pitch:48,bearing:0,attributionControl:true,renderWorldCopies:false,antialias:true});
 map.addControl(new maplibregl.NavigationControl({showCompass:false,showZoom:false}),'top-right');
 let truckMarker=null,destinationMarker=null,cameraMarkers=[],warningMarkers=[],lastDriving=false,lastHeading=0,showRadars=true,view3D=true,mapMode='standard';
-const truckElement=document.createElement('div');truckElement.className='truck-marker';truckElement.innerHTML='<div class="truck-inner"><svg viewBox="0 0 54 88" xmlns="http://www.w3.org/2000/svg"><ellipse cx="27" cy="46" rx="22" ry="39" fill="#101820" opacity=".28"/><rect x="11" y="31" width="32" height="51" rx="5" fill="#dce3e9" stroke="#263746" stroke-width="2.5"/><rect x="14" y="35" width="26" height="43" rx="3" fill="#f8fafc" stroke="#8795a1" stroke-width="1.4"/><path d="M17 42H37 M17 49H37 M17 56H37 M17 63H37 M17 70H37" stroke="#b4c0ca" stroke-width="1.2"/><path d="M18 37V76 M36 37V76" stroke="#d0d8df" stroke-width="1"/><rect x="6" y="39" width="5" height="16" rx="2" fill="#17212b"/><rect x="43" y="39" width="5" height="16" rx="2" fill="#17212b"/><rect x="6" y="65" width="5" height="10" rx="2" fill="#17212b"/><rect x="43" y="65" width="5" height="10" rx="2" fill="#17212b"/><path d="M12 30V20Q12 8 21 5Q27 2 33 5Q42 8 42 20V30L39 35H15Z" fill="#0868b9" stroke="#123a5b" stroke-width="2.5"/><path d="M17 13Q27 6 37 13L39 23H15Z" fill="#a9e3fa" stroke="#164d75" stroke-width="1.7"/><path d="M14 24H40L42 31H12Z" fill="#074b82" stroke="#123a5b" stroke-width="1.5"/><rect x="15" y="7" width="7" height="3" rx="1.5" fill="#fff2b0"/><rect x="32" y="7" width="7" height="3" rx="1.5" fill="#fff2b0"/><rect x="15" y="80" width="8" height="3" rx="1" fill="#e53935"/><rect x="31" y="80" width="8" height="3" rx="1" fill="#e53935"/><path d="M27 1L22 7H32Z" fill="#ffe082" stroke="#263746" stroke-width="1"/></svg></div>';
+const truckElement=document.createElement('div');truckElement.className='truck-marker';truckElement.innerHTML='<div class="truck-inner"><svg viewBox="0 0 72 132" xmlns="http://www.w3.org/2000/svg" aria-label="Camion articulat 3D"><defs><linearGradient id="trailerPaint" x1="0" x2="1"><stop offset="0" stop-color="#64798b"/><stop offset=".18" stop-color="#f8fbff"/><stop offset=".82" stop-color="#dce6ee"/><stop offset="1" stop-color="#607486"/></linearGradient><linearGradient id="cabPaint" x1="0" x2="1"><stop offset="0" stop-color="#063d70"/><stop offset=".48" stop-color="#1689d3"/><stop offset="1" stop-color="#052f59"/></linearGradient><linearGradient id="glass" x1="0" x2="0" y1="0" y2="1"><stop offset="0" stop-color="#d8f6ff"/><stop offset="1" stop-color="#3983a9"/></linearGradient></defs><ellipse cx="36" cy="69" rx="31" ry="61" fill="#071521" opacity=".34"/><rect x="12" y="40" width="48" height="83" rx="5" fill="#172b3b" opacity=".45"/><rect x="13" y="37" width="46" height="83" rx="4" fill="url(#trailerPaint)" stroke="#334b5d" stroke-width="2"/><rect x="17" y="43" width="38" height="70" rx="2" fill="#edf3f7" stroke="#aab9c5" stroke-width="1.2"/><path d="M20 49H52 M20 58H52 M20 67H52 M20 76H52 M20 85H52 M20 94H52 M20 103H52" stroke="#c3ced7" stroke-width="1.4"/><path d="M24 43V113 M48 43V113" stroke="#fff" stroke-width="1" opacity=".9"/><rect x="7" y="48" width="6" height="20" rx="2.5" fill="#101a24"/><rect x="59" y="48" width="6" height="20" rx="2.5" fill="#101a24"/><rect x="7" y="91" width="6" height="19" rx="2.5" fill="#101a24"/><rect x="59" y="91" width="6" height="19" rx="2.5" fill="#101a24"/><rect x="17" y="116" width="10" height="4" rx="1" fill="#e53935"/><rect x="45" y="116" width="10" height="4" rx="1" fill="#e53935"/><path d="M22 37V31Q22 25 27 23H45Q50 25 50 31V37" fill="#263d50" stroke="#152b3c" stroke-width="1.5"/><path d="M12 34V21Q12 12 20 7Q27 3 36 3Q45 3 52 7Q60 12 60 21V34L56 43H16Z" fill="url(#cabPaint)" stroke="#082c4b" stroke-width="2.5"/><path d="M18 16Q27 8 36 8Q45 8 54 16L56 27H16Z" fill="url(#glass)" stroke="#0a416b" stroke-width="2"/><path d="M36 9V27" stroke="#4d8dac" stroke-width="1.4"/><path d="M14 29H58L60 37L53 42H19L12 37Z" fill="#07558e" stroke="#082c4b" stroke-width="1.6"/><rect x="12" y="18" width="5" height="13" rx="2" fill="#d9f6ff" stroke="#fff" stroke-width=".8"/><rect x="55" y="18" width="5" height="13" rx="2" fill="#d9f6ff" stroke="#fff" stroke-width=".8"/><rect x="8" y="30" width="5" height="14" rx="2" fill="#101a24"/><rect x="59" y="30" width="5" height="14" rx="2" fill="#101a24"/><path d="M27 3L36 0L45 3" fill="none" stroke="#d6f1ff" stroke-width="2"/><path d="M24 126H48" stroke="#1b2b38" stroke-width="3" stroke-linecap="round"/></svg></div>';
 const truckInner=truckElement.firstElementChild;
 function clearMarkers(list){list.forEach(m=>m.remove());list.length=0;}
 function popup(t){return new maplibregl.Popup({offset:12,maxWidth:'220px'}).setText(String(t||''));}
@@ -63,20 +63,26 @@ function addMapExplorerLayers(){
  if(vectorId&&!map.getLayer('trucknav-3d-buildings')){const before=(style.layers||[]).find(l=>l.type==='symbol');map.addLayer({id:'trucknav-3d-buildings',source:vectorId,'source-layer':'building',type:'fill-extrusion',minzoom:14,filter:['all',['has','render_height']],paint:{'fill-extrusion-color':['coalesce',['get','render_color'],'#b8c5d0'],'fill-extrusion-height':['to-number',['get','render_height']],'fill-extrusion-base':['coalesce',['to-number',['get','render_min_height']],0],'fill-extrusion-opacity':0.82}},before&&before.id);}
  if(map.getLayer('trucknav-3d-buildings'))map.setLayoutProperty('trucknav-3d-buildings','visibility',view3D?'visible':'none');
 }
-function addRouteLayers(){if(!map.getSource('trucknav-route'))map.addSource('trucknav-route',{type:'geojson',data:routeFeature([])});if(!map.getLayer('trucknav-route-shadow'))map.addLayer({id:'trucknav-route-shadow',type:'line',source:'trucknav-route',layout:{'line-cap':'round','line-join':'round'},paint:{'line-color':'#092d59','line-width':['interpolate',['linear'],['zoom'],14,13,16,21,18,27],'line-opacity':.72,'line-blur':1.2}});if(!map.getLayer('trucknav-route-casing'))map.addLayer({id:'trucknav-route-casing',type:'line',source:'trucknav-route',layout:{'line-cap':'round','line-join':'round'},paint:{'line-color':'#f8fff9','line-width':['interpolate',['linear'],['zoom'],14,11,16,19,18,25],'line-opacity':.98}});if(!map.getLayer('trucknav-route-line'))map.addLayer({id:'trucknav-route-line',type:'line',source:'trucknav-route',layout:{'line-cap':'round','line-join':'round'},paint:{'line-color':'#1769ff','line-width':['interpolate',['linear'],['zoom'],14,7,16,14,18,19],'line-opacity':.99}});if(!map.getLayer('trucknav-route-center'))map.addLayer({id:'trucknav-route-center',type:'line',source:'trucknav-route',layout:{'line-cap':'round','line-join':'round'},paint:{'line-color':'#eafff0','line-width':1.6,'line-opacity':.82,'line-dasharray':[2,3]}});}
+function addRouteLayers(){if(!map.getSource('trucknav-route'))map.addSource('trucknav-route',{type:'geojson',data:routeFeature([])});if(!map.getLayer('trucknav-route-shadow'))map.addLayer({id:'trucknav-route-shadow',type:'line',source:'trucknav-route',layout:{'line-cap':'round','line-join':'round'},paint:{'line-color':'#123b4a','line-width':['interpolate',['linear'],['zoom'],14,7,16,10,18,13],'line-opacity':.42,'line-blur':.7}});if(!map.getLayer('trucknav-route-casing'))map.addLayer({id:'trucknav-route-casing',type:'line',source:'trucknav-route',layout:{'line-cap':'round','line-join':'round'},paint:{'line-color':'#e8ffff','line-width':['interpolate',['linear'],['zoom'],14,5,16,7,18,9],'line-opacity':.96}});if(!map.getLayer('trucknav-route-line'))map.addLayer({id:'trucknav-route-line',type:'line',source:'trucknav-route',layout:{'line-cap':'round','line-join':'round'},paint:{'line-color':'#13c6d8','line-width':['interpolate',['linear'],['zoom'],14,3,16,4.2,18,5.5],'line-opacity':.98}});}
 function bearingBetween(a,b){const r=Math.PI/180,x=a.latitude*r,y=b.latitude*r,d=(b.longitude-a.longitude)*r;return (Math.atan2(Math.sin(d)*Math.cos(y),Math.cos(x)*Math.sin(y)-Math.sin(x)*Math.cos(y)*Math.cos(d))*180/Math.PI+360)%360;}
+let lastMatchedSegmentIndex=0,lastMatchedRouteStart=null;
 function matchTruckToRoute(position,points){
- if(!position||!Array.isArray(points)||points.length<2)return {point:position,bearing:NaN,distance:Infinity};
+ if(!position||!Array.isArray(points)||points.length<2)return {point:position,bearing:NaN,distance:Infinity,segmentIndex:0};
+ const routeStart=points[0];
+ if(!lastMatchedRouteStart||Math.abs(lastMatchedRouteStart.latitude-routeStart.latitude)+Math.abs(lastMatchedRouteStart.longitude-routeStart.longitude)>0.0005){lastMatchedSegmentIndex=0;lastMatchedRouteStart={latitude:routeStart.latitude,longitude:routeStart.longitude};}
  const scale=Math.cos(position.latitude*Math.PI/180),px=position.longitude*scale,py=position.latitude;
- let bestDistance=Infinity,bestPoint=position,bestBearing=NaN;
- for(let i=0;i<points.length-1;i++){
+ let bestDistance=Infinity,bestPoint=position,bestBearing=NaN,bestIndex=lastMatchedSegmentIndex;
+ const scan=(from,to)=>{for(let i=from;i<to;i++){
   const a=points[i],b=points[i+1],ax=a.longitude*scale,ay=a.latitude,bx=b.longitude*scale,by=b.latitude,dx=bx-ax,dy=by-ay,len2=dx*dx+dy*dy;
   if(len2<1e-14)continue;
   const t=Math.max(0,Math.min(1,((px-ax)*dx+(py-ay)*dy)/len2)),longitude=a.longitude+(b.longitude-a.longitude)*t,latitude=a.latitude+(b.latitude-a.latitude)*t,ex=px-(ax+t*dx),ey=py-(ay+t*dy),distance=ex*ex+ey*ey;
-  if(distance<bestDistance){bestDistance=distance;bestPoint={latitude,longitude};bestBearing=bearingBetween(a,b);}
- }
- const distanceMeters=Math.sqrt(bestDistance)*111320;
- return {point:distanceMeters<=55?bestPoint:position,bearing:bestBearing,distance:distanceMeters};
+  if(distance<bestDistance){bestDistance=distance;bestPoint={latitude,longitude};bestBearing=bearingBetween(a,b);bestIndex=i;}
+ }};
+ scan(Math.max(0,lastMatchedSegmentIndex-4),points.length-1);
+ let distanceMeters=Math.sqrt(bestDistance)*111320;
+ if(distanceMeters>65){bestDistance=Infinity;scan(0,points.length-1);distanceMeters=Math.sqrt(bestDistance)*111320;}
+ if(distanceMeters<=80)lastMatchedSegmentIndex=bestIndex;
+ return {point:distanceMeters<=45?bestPoint:position,bearing:bestBearing,distance:distanceMeters,segmentIndex:bestIndex};
 }
 function update(d){
  if(d.showRadars!==undefined)showRadars=!!d.showRadars;
@@ -478,9 +484,10 @@ function sendMapCommand(command: 'center' | 'fit' | 'update' | 'setMode' | 'set3
     const latestPosition = lastGpsFixRef.current || position;
     if (Date.now() - lastGpsFixTimestampRef.current > 15000 || lastGpsAccuracyRef.current > 100) return;
     const nearestDistance = distanceToRouteMeters(latestPosition, routeCoords);
-    // 35 m detectează mai repede intrarea pe un drum paralel, fără a reacționa
-    // la abateri GPS mici; sunt cerute două poziții consecutive valide.
-    if (nearestDistance > 35) offRouteCountRef.current += 1;
+    // Pentru a nu recalcula pe zgomot GPS, cerem fix precis și două poziții consecutive
+    // în afara coridorului. La abatere confirmată, originea rutei noi este ultimul fix GPS.
+    if (lastGpsAccuracyRef.current > 55) return;
+    if (nearestDistance > 32) offRouteCountRef.current += 1;
     else if (!isOffRouteRef.current) offRouteCountRef.current = 0;
     if (offRouteCountRef.current >= 2 && Date.now() - lastRouteRecalcRef.current >= 5000) {
       offRouteCountRef.current = 0;
